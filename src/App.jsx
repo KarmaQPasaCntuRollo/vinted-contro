@@ -6,9 +6,10 @@ import {
   collection,
   doc,
   addDoc,
+  setDoc,
   updateDoc,
   deleteDoc,
-  onSnapshot,
+  onSnapshot
 } from 'firebase/firestore';
 import {
   LayoutDashboard,
@@ -33,6 +34,12 @@ import {
   RefreshCw,
   Edit3,
   X,
+  Lock,
+  LogOut,
+  UserCheck,
+  KeyRound,
+  Activity,
+  TrendingUp
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -44,47 +51,87 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  Cell
 } from 'recharts';
 
-// --- CONFIGURACIÓN FIREBASE (Proyecto vinted-2422a) ---
+// ============================================================================
+// 1. CONFIGURACIÓN DE PRODUCCIÓN FIREBASE (PROYECTO: vinted-2422a)
+// ============================================================================
 const firebaseConfig = {
-  apiKey: 'AIzaSyDpaDFsG0slekmBfpAUP6HIuQSrzwvzBwo',
-  authDomain: 'vinted-2422a.firebaseapp.com',
-  projectId: 'vinted-2422a',
-  storageBucket: 'vinted-2422a.firebasestorage.app',
-  messagingSenderId: '862622813674',
-  appId: '1:862622813674:web:55663ff6a328c5ff1ef693',
-  measurementId: 'G-XDS120RGBG',
+  apiKey: "AIzaSyDpaDFsG0slekmBfpAUP6HIuQSrzwvzBwo",
+  authDomain: "vinted-2422a.firebaseapp.com",
+  projectId: "vinted-2422a",
+  storageBucket: "vinted-2422a.firebasestorage.app",
+  messagingSenderId: "862622813674",
+  appId: "1:862622813674:web:55663ff6a328c5ff1ef693",
+  measurementId: "G-XDS120RGBG"
 };
 
-const app =
-  getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-// Utilidad para comprimir foto de producto al subirla desde PC o móvil
+// Credenciales iniciales por defecto para los dos socios (sincronizadas y editables desde Admin)
+const DEFAULT_PARTNER_CREDENTIALS = {
+  esteban: {
+    username: 'esteban',
+    pass: 'Esteban#5050',
+    displayName: 'Esteban'
+  },
+  miguel: {
+    username: 'miguel',
+    pass: 'Miguel#5050',
+    displayName: 'Miguel'
+  }
+};
+
+// ============================================================================
+// 2. UTILIDADES DE FORMATO, COMPRESIÓN DE IMAGEN Y EXPORTACIÓN CSV
+// ============================================================================
+const fmt = (num) => {
+  const n = Number(num);
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency: 'EUR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(Number.isFinite(n) ? n : 0);
+};
+
+const safeNum = (val) => {
+  const parsed = Number(val);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/**
+ * Comprime cualquier foto subida desde móvil o PC a JPEG optimizado
+ * para guardarla al instante en Firestore sin retardos de carga.
+ */
 const compressImage = (file) =>
   new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('Archivo vacío'));
     const reader = new FileReader();
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const MAX_SIZE = 280;
+        const MAX_SIZE = 320;
         let width = img.width;
         let height = img.height;
         if (width > height && width > MAX_SIZE) {
-          height *= MAX_SIZE / width;
+          height = Math.round((height * MAX_SIZE) / width);
           width = MAX_SIZE;
         } else if (height > MAX_SIZE) {
-          width *= MAX_SIZE / height;
+          width = Math.round((width * MAX_SIZE) / height);
           height = MAX_SIZE;
         }
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
+        resolve(canvas.toDataURL('image/jpeg', 0.74));
       };
       img.onerror = reject;
       img.src = e.target.result;
@@ -93,28 +140,38 @@ const compressImage = (file) =>
     reader.readAsDataURL(file);
   });
 
-const fmt = (num) =>
-  new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(
-    Number(num) || 0
-  );
-
+// ============================================================================
+// 3. COMPONENTE PRINCIPAL DE LA APLICACIÓN
+// ============================================================================
 export default function App() {
-  // Estados de conexión y navegación
-  const [user, setUser] = useState(null);
+  // --- Estados de Conexión Nube y Tema ---
+  const [fbUser, setFbUser] = useState(null);
   const [fbError, setFbError] = useState('');
+  const [syncReady, setSyncReady] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
-  const [activeAdmin, setActiveAdmin] = useState('Esteban');
-  const [activeTab, setActiveTab] = useState('lotes');
+
+  // --- Estados del Portal de Seguridad Dual (Esteban & Miguel) ---
+  const [partnerCreds, setPartnerCreds] = useState(DEFAULT_PARTNER_CREDENTIALS);
+  const [authenticatedAdmin, setAuthenticatedAdmin] = useState(null); // 'Esteban' | 'Miguel' | null
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPass, setShowLoginPass] = useState(false);
+  const [rememberDevice, setRememberDevice] = useState(true);
+  const [loginError, setLoginError] = useState('');
+  const [loginShake, setLoginShake] = useState(false);
+
+  // --- Navegación Principal ---
+  const [activeTab, setActiveTab] = useState('lotes'); // 'lotes' | 'dashboard' | 'cuentas' | 'admin'
   const [selectedLoteId, setSelectedLoteId] = useState(null);
 
-  // Colecciones en tiempo real
+  // --- Datos Sincronizados en Tiempo Real (Colecciones Raíz Exactas) ---
   const [lotes, setLotes] = useState([]);
   const [productos, setProductos] = useState([]);
   const [ventas, setVentas] = useState([]);
   const [cuentas, setCuentas] = useState([]);
   const [logs, setLogs] = useState([]);
 
-  // Formularios Lotes y Productos
+  // --- Estados de Lotes y Productos ---
   const [nuevoLoteNombre, setNuevoLoteNombre] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [prodForm, setProdForm] = useState({
@@ -122,24 +179,24 @@ export default function App() {
     foto: '',
     unidadesCompradas: '',
     precioCompra: '',
-    precioVenta: '',
+    precioVenta: ''
   });
+  const [gastoDestacadosInput, setGastoDestacadosInput] = useState('0');
+  const [gastoEnvioInput, setGastoEnvioInput] = useState('0');
+  const [gastosSavedBadge, setGastosSavedBadge] = useState(false);
 
-  // Edición gastos generales del lote (Destacados y Envío)
-  const [gastoDestacadosInput, setGastoDestacadosInput] = useState('');
-  const [gastoEnvioInput, setGastoEnvioInput] = useState('');
-
-  // Modal de Venta Manual
+  // --- Modales de Acción, Confirmación y Vista Previa ---
   const [ventaModalProd, setVentaModalProd] = useState(null);
   const [precioVentaReal, setPrecioVentaReal] = useState('');
   const [cuentaVentaId, setCuentaVentaId] = useState('');
-
-  // Modal Editar Producto
   const [editProdModal, setEditProdModal] = useState(null);
+  const [previewPhoto, setPreviewPhoto] = useState(null);
+  const [confirmModal, setConfirmModal] = useState(null); // { title, message, onConfirm }
 
-  // Formulario Multicuentas
+  // --- Estados de Multicuentas ---
   const [showCuentaForm, setShowCuentaForm] = useState(false);
   const [editingCuentaId, setEditingCuentaId] = useState(null);
+  const [cuentaSearch, setCuentaSearch] = useState('');
   const [cuentaForm, setCuentaForm] = useState({
     dispositivo: '',
     correo: '',
@@ -151,42 +208,98 @@ export default function App() {
     iban: '',
     tipo: 'Particular',
     estado: 'Abierta',
-    responsable: 'Esteban',
+    responsable: 'Esteban'
   });
   const [visiblePasswords, setVisiblePasswords] = useState({});
   const [copiedKey, setCopiedKey] = useState('');
 
-  // Autenticación anónima en Firebase
+  // --- Estados de Admin, Cambio de Clave y Filtro de Auditoría ---
+  const [logPartnerFilter, setLogPartnerFilter] = useState('ALL');
+  const [newPersonalPass, setNewPersonalPass] = useState('');
+  const [confirmPersonalPass, setConfirmPersonalPass] = useState('');
+  const [showNewPass, setShowNewPass] = useState(false);
+
+  // --- Sistema de Notificaciones Flotantes (Toast Minimalista) ---
+  const [toast, setToast] = useState(null);
+  const showToast = (msg, type = 'success') => {
+    const id = Date.now();
+    setToast({ id, msg, type });
+    setTimeout(() => {
+      setToast((prev) => (prev?.id === id ? null : prev));
+    }, 2800);
+  };
+
+  // Recuperar sesión guardada en el dispositivo si el socio marcó "Recordar"
+  useEffect(() => {
+    try {
+      const savedSession = window.sessionStorage?.getItem('vc_partner_session');
+      const savedPersistent = window.localStorage?.getItem('vc_partner_remember');
+      const active = savedSession || savedPersistent;
+      if (active === 'Esteban' || active === 'Miguel') {
+        setAuthenticatedAdmin(active);
+      }
+    } catch {
+      // Ignorar restricciones de navegador privado
+    }
+  }, []);
+
+  // ==========================================================================
+  // CONEXIÓN SILENCIOSA A FIREBASE AUTH + SUSCRIPCIÓN EN TIEMPO REAL
+  // ==========================================================================
   const initConnection = async () => {
     setFbError('');
     try {
       await signInAnonymously(auth);
     } catch (err) {
       setFbError(
-        `Falta activar Authentication (Anónimo) en Firebase Console (${err.code}).`
+        `Falta activar Authentication (Anónimo) en Firebase Console (${err?.code || 'error'}).`
       );
     }
   };
 
   useEffect(() => {
     initConnection();
-    const unsub = onAuthStateChanged(auth, (u) => setUser(u));
+    const unsub = onAuthStateChanged(auth, (u) => setFbUser(u));
     return () => unsub();
   }, []);
 
-  // Suscripción en tiempo real a Firestore
   useEffect(() => {
-    if (!user) return;
+    if (!fbUser) return;
+
     const handleErr = (err) => {
-      setFbError(`Revisa las Reglas de Firestore Database (${err.code}).`);
+      setFbError(`Revisa las Reglas de Firestore Database (${err?.code || 'permisos'}).`);
     };
+
+    // Escuchar credenciales personalizadas de los socios (con fallback inmediato a las iniciales)
+    const unsubSeguridad = onSnapshot(
+      doc(db, 'seguridad', 'credenciales'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setPartnerCreds({
+            esteban: {
+              ...DEFAULT_PARTNER_CREDENTIALS.esteban,
+              ...(data.esteban || {})
+            },
+            miguel: {
+              ...DEFAULT_PARTNER_CREDENTIALS.miguel,
+              ...(data.miguel || {})
+            }
+          });
+        }
+      },
+      () => {
+        // Si aún no existe documento, usa las claves por defecto sin bloquear nada
+      }
+    );
 
     const unsubLotes = onSnapshot(
       collection(db, 'lotes'),
       (snap) => {
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        data.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        data.sort((a, b) => safeNum(b.createdAt) - safeNum(a.createdAt));
         setLotes(data);
+        setSyncReady(true);
       },
       handleErr
     );
@@ -195,7 +308,7 @@ export default function App() {
       collection(db, 'productos'),
       (snap) => {
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        data.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        data.sort((a, b) => safeNum(b.createdAt) - safeNum(a.createdAt));
         setProductos(data);
       },
       handleErr
@@ -205,7 +318,7 @@ export default function App() {
       collection(db, 'ventas'),
       (snap) => {
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        data.sort((a, b) => (b.fechaMs || 0) - (a.fechaMs || 0));
+        data.sort((a, b) => safeNum(b.fechaMs) - safeNum(a.fechaMs));
         setVentas(data);
       },
       handleErr
@@ -215,7 +328,7 @@ export default function App() {
       collection(db, 'cuentas'),
       (snap) => {
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        data.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        data.sort((a, b) => safeNum(a.createdAt) - safeNum(b.createdAt));
         setCuentas(data);
       },
       handleErr
@@ -225,26 +338,36 @@ export default function App() {
       collection(db, 'logs'),
       (snap) => {
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        data.sort((a, b) => (b.fechaMs || 0) - (a.fechaMs || 0));
-        setLogs(data.slice(0, 80));
+        data.sort((a, b) => safeNum(b.fechaMs) - safeNum(a.fechaMs));
+        setLogs(data.slice(0, 120));
       },
       handleErr
     );
 
     return () => {
+      unsubSeguridad();
       unsubLotes();
       unsubProds();
       unsubVentas();
       unsubCuentas();
       unsubLogs();
     };
-  }, [user]);
+  }, [fbUser]);
 
+  // Lote actualmente abierto
   const selectedLote = useMemo(
     () => lotes.find((l) => l.id === selectedLoteId) || null,
     [lotes, selectedLoteId]
   );
 
+  // Si un lote abierto es eliminado por el otro socio, regresar suavemente
+  useEffect(() => {
+    if (selectedLoteId && lotes.length > 0 && !lotes.some((l) => l.id === selectedLoteId)) {
+      setSelectedLoteId(null);
+    }
+  }, [lotes, selectedLoteId]);
+
+  // Sincronizar inputs de gastos generales al cambiar de lote
   useEffect(() => {
     if (selectedLote) {
       setGastoDestacadosInput(String(selectedLote.gastoDestacados ?? 0));
@@ -252,140 +375,296 @@ export default function App() {
     }
   }, [selectedLoteId, selectedLote?.gastoDestacados, selectedLote?.gastoEnvio]);
 
-  // Función de Auditoría
-  const registrarLog = async (accion, detalle) => {
+  // ==========================================================================
+  // REGISTRO DE AUDITORÍA EN TIEMPO REAL
+  // ==========================================================================
+  const registrarLog = async (accion, detalle, customAdmin = null) => {
+    const actor = customAdmin || authenticatedAdmin || 'Sistema';
     try {
       await addDoc(collection(db, 'logs'), {
-        admin: activeAdmin,
+        admin: actor,
         accion,
         detalle,
         fecha: new Date().toLocaleString('es-ES'),
-        fechaMs: Date.now(),
+        fechaMs: Date.now()
       });
     } catch (e) {
-      console.error(e);
+      console.error('Error guardando log:', e);
     }
   };
 
-  // --- ACCIONES DE LOTES ---
+  // ==========================================================================
+  // AUTENTICACIÓN DUAL DE SOCIOS (ESTEBAN / MIGUEL)
+  // ==========================================================================
+  const triggerShake = () => {
+    setLoginShake(true);
+    setTimeout(() => setLoginShake(false), 500);
+  };
+
+  const handlePartnerLogin = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const cleanUser = loginUsername.trim().toLowerCase();
+    const cleanPass = loginPassword;
+
+    const matchedPartner =
+      cleanUser === 'esteban'
+        ? partnerCreds.esteban
+        : cleanUser === 'miguel'
+        ? partnerCreds.miguel
+        : null;
+
+    if (!matchedPartner || cleanPass !== matchedPartner.pass) {
+      setLoginError('Credenciales incorrectas. Verifica tu usuario y contraseña.');
+      triggerShake();
+      return;
+    }
+
+    const partnerName = matchedPartner.displayName;
+    setAuthenticatedAdmin(partnerName);
+    setCuentaForm((prev) => ({ ...prev, responsable: partnerName }));
+
+    try {
+      window.sessionStorage?.setItem('vc_partner_session', partnerName);
+      if (rememberDevice) {
+        window.localStorage?.setItem('vc_partner_remember', partnerName);
+      } else {
+        window.localStorage?.removeItem('vc_partner_remember');
+      }
+    } catch {
+      // Ignorar si almacenamiento restringido
+    }
+
+    setLoginPassword('');
+    await registrarLog(
+      'Inicio de Sesión',
+      `Acceso verificado en el portal por ${partnerName}`,
+      partnerName
+    );
+    showToast(`Bienvenido de nuevo, ${partnerName}`);
+  };
+
+  const handlePartnerLogout = async () => {
+    const prevPartner = authenticatedAdmin;
+    setAuthenticatedAdmin(null);
+    setLoginPassword('');
+    try {
+      window.sessionStorage?.removeItem('vc_partner_session');
+      window.localStorage?.removeItem('vc_partner_remember');
+    } catch {
+      // Ignorar
+    }
+    if (prevPartner) {
+      await registrarLog('Cierre de Sesión', `${prevPartner} bloqueó su sesión`, prevPartner);
+    }
+  };
+
+  const handleUpdatePartnerPassword = async (e) => {
+    e.preventDefault();
+    if (!authenticatedAdmin) return;
+    if (newPersonalPass.trim().length < 6) {
+      showToast('La nueva contraseña debe tener al menos 6 caracteres', 'error');
+      return;
+    }
+    if (newPersonalPass !== confirmPersonalPass) {
+      showToast('Las contraseñas no coinciden', 'error');
+      return;
+    }
+
+    const key = authenticatedAdmin.toLowerCase(); // 'esteban' | 'miguel'
+    const updatedPayload = {
+      ...partnerCreds,
+      [key]: {
+        ...partnerCreds[key],
+        pass: newPersonalPass.trim()
+      }
+    };
+
+    try {
+      await setDoc(doc(db, 'seguridad', 'credenciales'), updatedPayload, { merge: true });
+      setNewPersonalPass('');
+      setConfirmPersonalPass('');
+      await registrarLog(
+        'Seguridad',
+        `${authenticatedAdmin} actualizó su contraseña personal de acceso`
+      );
+      showToast('Contraseña personal actualizada en la nube');
+    } catch {
+      showToast('Error al guardar la contraseña en Firebase', 'error');
+    }
+  };
+
+  // ==========================================================================
+  // OPERACIONES DE NEGOCIO: LOTES, PRODUCTOS, VENTAS Y MULTICUENTAS
+  // ==========================================================================
   const crearLote = async (e) => {
     e.preventDefault();
     if (!nuevoLoteNombre.trim()) return;
-    const docRef = await addDoc(collection(db, 'lotes'), {
-      nombre: nuevoLoteNombre.trim(),
-      gastoDestacados: 0,
-      gastoEnvio: 0,
-      createdAt: Date.now(),
-    });
-    await registrarLog(
-      'Crear Lote',
-      `Creó el lote "${nuevoLoteNombre.trim()}"`
-    );
-    setNuevoLoteNombre('');
-    setSelectedLoteId(docRef.id);
+    try {
+      const nombreLimpio = nuevoLoteNombre.trim();
+      const docRef = await addDoc(collection(db, 'lotes'), {
+        nombre: nombreLimpio,
+        gastoDestacados: 0,
+        gastoEnvio: 0,
+        createdAt: Date.now()
+      });
+      await registrarLog('Crear Lote', `Creó el espacio "${nombreLimpio}"`);
+      setNuevoLoteNombre('');
+      setSelectedLoteId(docRef.id);
+      showToast(`Espacio "${nombreLimpio}" creado`);
+    } catch {
+      showToast('No se pudo crear el lote', 'error');
+    }
   };
 
   const guardarGastosLote = async () => {
     if (!selectedLote) return;
-    const dest = parseFloat(gastoDestacadosInput) || 0;
-    const env = parseFloat(gastoEnvioInput) || 0;
-    await updateDoc(doc(db, 'lotes', selectedLote.id), {
-      gastoDestacados: dest,
-      gastoEnvio: env,
-    });
-    await registrarLog(
-      'Gastos Lote',
-      `Actualizó gastos de "${selectedLote.nombre}": Destacados ${fmt(
-        dest
-      )} | Envío ${fmt(env)}`
-    );
-  };
-
-  const eliminarLote = async (lote) => {
-    if (
-      !window.confirm(
-        `¿Eliminar el lote "${lote.nombre}" y todos sus productos?`
-      )
-    )
-      return;
-    const prodsDelLote = productos.filter((p) => p.loteId === lote.id);
-    for (const p of prodsDelLote) {
-      await deleteDoc(doc(db, 'productos', p.id));
+    const dest = Math.max(0, parseFloat(gastoDestacadosInput) || 0);
+    const env = Math.max(0, parseFloat(gastoEnvioInput) || 0);
+    try {
+      await updateDoc(doc(db, 'lotes', selectedLote.id), {
+        gastoDestacados: dest,
+        gastoEnvio: env
+      });
+      setGastosSavedBadge(true);
+      setTimeout(() => setGastosSavedBadge(false), 2200);
+      await registrarLog(
+        'Gastos Lote',
+        `Actualizó gastos de "${selectedLote.nombre}": Destacados ${fmt(dest)} | Envío ${fmt(env)}`
+      );
+      showToast('Gastos generales del lote guardados');
+    } catch {
+      showToast('Error al guardar los gastos', 'error');
     }
-    await deleteDoc(doc(db, 'lotes', lote.id));
-    if (selectedLoteId === lote.id) setSelectedLoteId(null);
-    await registrarLog('Borrar Lote', `Eliminó el lote "${lote.nombre}"`);
   };
 
-  // --- ACCIONES DE PRODUCTOS ---
+  const solicitarEliminarLote = (lote) => {
+    const prodsDelLote = productos.filter((p) => p.loteId === lote.id);
+    const ventasDelLote = ventas.filter((v) => v.loteId === lote.id);
+    setConfirmModal({
+      title: `¿Eliminar "${lote.nombre}"?`,
+      message: `Se borrará este espacio junto con sus ${prodsDelLote.length} modelo(s) y ${ventasDelLote.length} venta(s) asociadas. Esta acción no se puede deshacer.`,
+      onConfirm: async () => {
+        try {
+          for (const v of ventasDelLote) {
+            await deleteDoc(doc(db, 'ventas', v.id));
+          }
+          for (const p of prodsDelLote) {
+            await deleteDoc(doc(db, 'productos', p.id));
+          }
+          await deleteDoc(doc(db, 'lotes', lote.id));
+          if (selectedLoteId === lote.id) setSelectedLoteId(null);
+          await registrarLog('Borrar Lote', `Eliminó el lote "${lote.nombre}"`);
+          showToast('Lote eliminado correctamente');
+        } catch {
+          showToast('Error al eliminar el lote', 'error');
+        }
+      }
+    });
+  };
+
   const handleFotoUpload = async (e, isEdit = false) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const base64 = await compressImage(file);
-    if (isEdit && editProdModal) {
-      setEditProdModal({ ...editProdModal, foto: base64 });
-    } else {
-      setProdForm({ ...prodForm, foto: base64 });
+    try {
+      const base64 = await compressImage(file);
+      if (isEdit && editProdModal) {
+        setEditProdModal({ ...editProdModal, foto: base64 });
+      } else {
+        setProdForm({ ...prodForm, foto: base64 });
+      }
+      showToast('Imagen optimizada lista');
+    } catch {
+      showToast('No se pudo procesar la imagen', 'error');
     }
   };
 
   const agregarProducto = async (e) => {
     e.preventDefault();
     if (!selectedLote || !prodForm.nombre.trim()) return;
-    const uds = parseInt(prodForm.unidadesCompradas, 10) || 1;
-    const pCompra = parseFloat(prodForm.precioCompra) || 0;
-    const pVenta = parseFloat(prodForm.precioVenta) || 0;
+    const uds = Math.max(1, parseInt(prodForm.unidadesCompradas, 10) || 1);
+    const pCompra = Math.max(0, parseFloat(prodForm.precioCompra) || 0);
+    const pVenta = Math.max(0, parseFloat(prodForm.precioVenta) || 0);
+    const nombreLimpio = prodForm.nombre.trim();
 
-    await addDoc(collection(db, 'productos'), {
-      loteId: selectedLote.id,
-      nombre: prodForm.nombre.trim(),
-      foto: prodForm.foto || '',
-      unidadesCompradas: uds,
-      unidadesVendidas: 0,
-      precioCompra: pCompra,
-      precioVentaObjetivo: pVenta,
-      ingresadoReal: 0,
-      createdAt: Date.now(),
-    });
+    try {
+      await addDoc(collection(db, 'productos'), {
+        loteId: selectedLote.id,
+        nombre: nombreLimpio,
+        foto: prodForm.foto || '',
+        unidadesCompradas: uds,
+        unidadesVendidas: 0,
+        precioCompra: pCompra,
+        precioVentaObjetivo: pVenta,
+        ingresadoReal: 0,
+        createdAt: Date.now()
+      });
 
-    await registrarLog(
-      'Añadir Producto',
-      `Añadió ${uds}x "${prodForm.nombre.trim()}" en ${selectedLote.nombre}`
-    );
+      await registrarLog(
+        'Añadir Producto',
+        `Añadió ${uds}x "${nombreLimpio}" en ${selectedLote.nombre}`
+      );
 
-    setProdForm({
-      nombre: '',
-      foto: '',
-      unidadesCompradas: '',
-      precioCompra: '',
-      precioVenta: '',
-    });
+      setProdForm({
+        nombre: '',
+        foto: '',
+        unidadesCompradas: '',
+        precioCompra: '',
+        precioVenta: ''
+      });
+      showToast(`"${nombreLimpio}" añadido al stock`);
+    } catch {
+      showToast('Error al añadir el artículo', 'error');
+    }
   };
 
   const guardarEdicionProducto = async (e) => {
     e.preventDefault();
     if (!editProdModal) return;
-    await updateDoc(doc(db, 'productos', editProdModal.id), {
-      nombre: editProdModal.nombre,
-      foto: editProdModal.foto || '',
-      unidadesCompradas: parseInt(editProdModal.unidadesCompradas, 10) || 0,
-      precioCompra: parseFloat(editProdModal.precioCompra) || 0,
-      precioVentaObjetivo: parseFloat(editProdModal.precioVentaObjetivo) || 0,
+    const compradas = Math.max(1, parseInt(editProdModal.unidadesCompradas, 10) || 1);
+    const vendidasActuales = safeNum(editProdModal.unidadesVendidas);
+
+    if (compradas < vendidasActuales) {
+      showToast(`Ya llevas ${vendidasActuales} vendidas, no puedes poner menos stock`, 'error');
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'productos', editProdModal.id), {
+        nombre: editProdModal.nombre.trim(),
+        foto: editProdModal.foto || '',
+        unidadesCompradas: compradas,
+        precioCompra: Math.max(0, parseFloat(editProdModal.precioCompra) || 0),
+        precioVentaObjetivo: Math.max(0, parseFloat(editProdModal.precioVentaObjetivo) || 0)
+      });
+      await registrarLog('Editar Producto', `Editó "${editProdModal.nombre.trim()}"`);
+      setEditProdModal(null);
+      showToast('Artículo actualizado');
+    } catch {
+      showToast('Error al editar artículo', 'error');
+    }
+  };
+
+  const solicitarBorrarProducto = (prod) => {
+    setConfirmModal({
+      title: `¿Borrar "${prod.nombre}"?`,
+      message: `Se quitará este artículo del inventario de este lote.`,
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'productos', prod.id));
+          await registrarLog('Borrar Producto', `Borró "${prod.nombre}"`);
+          showToast('Artículo eliminado');
+        } catch {
+          showToast('Error al borrar el artículo', 'error');
+        }
+      }
     });
-    await registrarLog('Editar Producto', `Editó "${editProdModal.nombre}"`);
-    setEditProdModal(null);
   };
 
-  const borrarProducto = async (prod) => {
-    if (!window.confirm(`¿Borrar "${prod.nombre}"?`)) return;
-    await deleteDoc(doc(db, 'productos', prod.id));
-    await registrarLog('Borrar Producto', `Borró "${prod.nombre}"`);
-  };
-
-  // --- REGISTRAR VENTA MANUAL ---
+  // --- Ventas Manuales ---
   const abrirModalVenta = (prod) => {
     setVentaModalProd(prod);
-    setPrecioVentaReal(String(prod.precioVentaObjetivo || ''));
+    setPrecioVentaReal(String(prod.precioVentaObjetivo ?? ''));
     const primeraActiva = cuentas.find((c) => c.estado === 'Abierta');
     setCuentaVentaId(primeraActiva ? primeraActiva.id : '');
   };
@@ -396,118 +675,141 @@ export default function App() {
     const precioFinal = parseFloat(precioVentaReal);
     if (isNaN(precioFinal) || precioFinal < 0) return;
 
-    const beneficioUd =
-      precioFinal - (Number(ventaModalProd.precioCompra) || 0);
+    const costeUd = safeNum(ventaModalProd.precioCompra);
+    const beneficioUd = precioFinal - costeUd;
     const cuentaUsada = cuentas.find((c) => c.id === cuentaVentaId);
+    const etiquetaCuenta = cuentaUsada
+      ? `${cuentaUsada.usuarioVinted ? '@' + cuentaUsada.usuarioVinted : cuentaUsada.dispositivo}`
+      : 'Sin cuenta asignada';
 
-    await updateDoc(doc(db, 'productos', ventaModalProd.id), {
-      unidadesVendidas: (Number(ventaModalProd.unidadesVendidas) || 0) + 1,
-      ingresadoReal: (Number(ventaModalProd.ingresadoReal) || 0) + precioFinal,
-    });
-
-    await addDoc(collection(db, 'ventas'), {
-      productoId: ventaModalProd.id,
-      productoNombre: ventaModalProd.nombre,
-      loteId: ventaModalProd.loteId,
-      precioCompra: Number(ventaModalProd.precioCompra) || 0,
-      precioVentaReal: precioFinal,
-      beneficioBruto: beneficioUd,
-      cuentaId: cuentaUsada ? cuentaUsada.id : '',
-      cuentaNombre: cuentaUsada
-        ? `${cuentaUsada.usuarioVinted || cuentaUsada.dispositivo}`
-        : 'Sin cuenta asignada',
-      admin: activeAdmin,
-      fecha: new Date().toISOString().split('T')[0],
-      fechaHora: new Date().toLocaleString('es-ES'),
-      fechaMs: Date.now(),
-    });
-
-    await registrarLog(
-      'Venta Registrada',
-      `Vendió 1x "${ventaModalProd.nombre}" por ${fmt(precioFinal)} (${
-        cuentaUsada
-          ? cuentaUsada.usuarioVinted || cuentaUsada.dispositivo
-          : 'Sin cuenta'
-      })`
-    );
-
-    setVentaModalProd(null);
-  };
-
-  const deshacerVenta = async (venta) => {
-    if (
-      !window.confirm(
-        `¿Anular venta de "${venta.productoNombre}" (${fmt(
-          venta.precioVentaReal
-        )}) y devolver 1 ud al stock?`
-      )
-    )
-      return;
-    const prod = productos.find((p) => p.id === venta.productoId);
-    if (prod) {
-      await updateDoc(doc(db, 'productos', prod.id), {
-        unidadesVendidas: Math.max(0, (Number(prod.unidadesVendidas) || 0) - 1),
-        ingresadoReal: Math.max(
-          0,
-          (Number(prod.ingresadoReal) || 0) -
-            (Number(venta.precioVentaReal) || 0)
-        ),
+    try {
+      await updateDoc(doc(db, 'productos', ventaModalProd.id), {
+        unidadesVendidas: safeNum(ventaModalProd.unidadesVendidas) + 1,
+        ingresadoReal: safeNum(ventaModalProd.ingresadoReal) + precioFinal
       });
+
+      await addDoc(collection(db, 'ventas'), {
+        productoId: ventaModalProd.id,
+        productoNombre: ventaModalProd.nombre,
+        loteId: ventaModalProd.loteId,
+        precioCompra: costeUd,
+        precioVentaReal: precioFinal,
+        beneficioBruto: beneficioUd,
+        cuentaId: cuentaUsada ? cuentaUsada.id : '',
+        cuentaNombre: etiquetaCuenta,
+        admin: authenticatedAdmin,
+        fecha: new Date().toISOString().split('T')[0],
+        fechaHora: new Date().toLocaleString('es-ES'),
+        fechaMs: Date.now()
+      });
+
+      await registrarLog(
+        'Venta Registrada',
+        `Vendió 1x "${ventaModalProd.nombre}" por ${fmt(precioFinal)} (${etiquetaCuenta})`
+      );
+
+      setVentaModalProd(null);
+      showToast(`Venta cerrada: ${fmt(precioFinal)}`);
+    } catch {
+      showToast('Error registrando la venta', 'error');
     }
-    await deleteDoc(doc(db, 'ventas', venta.id));
-    await registrarLog(
-      'Anular Venta',
-      `Anuló venta de "${venta.productoNombre}" (${fmt(venta.precioVentaReal)})`
-    );
   };
 
-  // --- MULTICUENTAS ---
+  const solicitarDeshacerVenta = (venta) => {
+    setConfirmModal({
+      title: '¿Anular esta venta?',
+      message: `Se restarán ${fmt(venta.precioVentaReal)} de la caja y se devolverá 1 unidad al stock de "${venta.productoNombre}".`,
+      onConfirm: async () => {
+        try {
+          const prod = productos.find((p) => p.id === venta.productoId);
+          if (prod) {
+            await updateDoc(doc(db, 'productos', prod.id), {
+              unidadesVendidas: Math.max(0, safeNum(prod.unidadesVendidas) - 1),
+              ingresadoReal: Math.max(0, safeNum(prod.ingresadoReal) - safeNum(venta.precioVentaReal))
+            });
+          }
+          await deleteDoc(doc(db, 'ventas', venta.id));
+          await registrarLog(
+            'Anular Venta',
+            `Anuló venta de "${venta.productoNombre}" (${fmt(venta.precioVentaReal)})`
+          );
+          showToast('Venta anulada y stock restaurado');
+        } catch {
+          showToast('Error al anular la venta', 'error');
+        }
+      }
+    });
+  };
+
+  // --- Multicuentas ---
   const guardarCuenta = async (e) => {
     e.preventDefault();
-    if (editingCuentaId) {
-      await updateDoc(doc(db, 'cuentas', editingCuentaId), cuentaForm);
-      await registrarLog(
-        'Editar Cuenta',
-        `Actualizó cuenta ${cuentaForm.usuarioVinted || cuentaForm.dispositivo}`
-      );
-    } else {
-      await addDoc(collection(db, 'cuentas'), {
-        ...cuentaForm,
-        createdAt: Date.now(),
+    const limpio = {
+      ...cuentaForm,
+      usuarioVinted: (cuentaForm.usuarioVinted || '').trim().replace(/^@/, '')
+    };
+    try {
+      if (editingCuentaId) {
+        const { id: _unusedId, ...payload } = limpio;
+        await updateDoc(doc(db, 'cuentas', editingCuentaId), payload);
+        await registrarLog(
+          'Editar Cuenta',
+          `Actualizó cuenta ${limpio.usuarioVinted || limpio.dispositivo}`
+        );
+        showToast('Multicuenta actualizada');
+      } else {
+        await addDoc(collection(db, 'cuentas'), {
+          ...limpio,
+          createdAt: Date.now()
+        });
+        await registrarLog(
+          'Nueva Cuenta',
+          `Registró cuenta ${limpio.usuarioVinted || limpio.dispositivo}`
+        );
+        showToast('Nueva multicuenta guardada');
+      }
+      setShowCuentaForm(false);
+      setEditingCuentaId(null);
+      setCuentaForm({
+        dispositivo: '',
+        correo: '',
+        usuarioVinted: '',
+        passVinted: '',
+        pinSim: '',
+        pukSim: '',
+        telefono: '',
+        iban: '',
+        tipo: 'Particular',
+        estado: 'Abierta',
+        responsable: authenticatedAdmin || 'Esteban'
       });
-      await registrarLog(
-        'Nueva Cuenta',
-        `Registró cuenta ${cuentaForm.usuarioVinted || cuentaForm.dispositivo}`
-      );
+    } catch {
+      showToast('Error guardando la cuenta', 'error');
     }
-    setShowCuentaForm(false);
-    setEditingCuentaId(null);
-    setCuentaForm({
-      dispositivo: '',
-      correo: '',
-      usuarioVinted: '',
-      passVinted: '',
-      pinSim: '',
-      pukSim: '',
-      telefono: '',
-      iban: '',
-      tipo: 'Particular',
-      estado: 'Abierta',
-      responsable: 'Esteban',
-    });
   };
 
-  const copiarTexto = (key, txt) => {
-    navigator.clipboard.writeText(txt || '');
+  const copiarTexto = async (key, txt, etiqueta = 'Dato') => {
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(String(txt));
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = String(txt);
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+    }
     setCopiedKey(key);
-    setTimeout(() => setCopiedKey(''), 1500);
+    showToast(`${etiqueta} copiado al portapapeles`);
+    setTimeout(() => setCopiedKey(''), 1600);
   };
 
-  // --- CÁLCULOS FINANCIEROS Y MÉTRICAS ---
+  // ==========================================================================
+  // MOTOR DE CÁLCULO FINANCIERO EXACTO 50/50 Y ESTADÍSTICAS DAC7
+  // ==========================================================================
   const calcularMetricas = (loteTargetId = null) => {
-    const lotesFiltrados = loteTargetId
-      ? lotes.filter((l) => l.id === loteTargetId)
-      : lotes;
+    const lotesFiltrados = loteTargetId ? lotes.filter((l) => l.id === loteTargetId) : lotes;
     const prodsFiltrados = loteTargetId
       ? productos.filter((p) => p.loteId === loteTargetId)
       : productos;
@@ -516,48 +818,41 @@ export default function App() {
       : ventas;
 
     const costePrendas = prodsFiltrados.reduce(
-      (acc, p) =>
-        acc +
-        (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0),
+      (acc, p) => acc + safeNum(p.precioCompra) * safeNum(p.unidadesCompradas),
       0
     );
     const totalDestacados = lotesFiltrados.reduce(
-      (acc, l) => acc + (Number(l.gastoDestacados) || 0),
+      (acc, l) => acc + safeNum(l.gastoDestacados),
       0
     );
-    const totalEnvio = lotesFiltrados.reduce(
-      (acc, l) => acc + (Number(l.gastoEnvio) || 0),
-      0
-    );
+    const totalEnvio = lotesFiltrados.reduce((acc, l) => acc + safeNum(l.gastoEnvio), 0);
     const inversionTotal = costePrendas + totalDestacados + totalEnvio;
 
     const udsCompradas = prodsFiltrados.reduce(
-      (acc, p) => acc + (Number(p.unidadesCompradas) || 0),
+      (acc, p) => acc + safeNum(p.unidadesCompradas),
       0
     );
     const udsVendidas = prodsFiltrados.reduce(
-      (acc, p) => acc + (Number(p.unidadesVendidas) || 0),
+      (acc, p) => acc + safeNum(p.unidadesVendidas),
       0
     );
     const stockDisponible = Math.max(0, udsCompradas - udsVendidas);
 
-    const facturacionEsperada = prodsFiltrados.reduce(
-      (acc, p) =>
-        acc +
-        (Number(p.precioVentaObjetivo) || 0) *
-          (Number(p.unidadesCompradas) || 0),
-      0
-    );
-    const cajaRealHoy = ventasFiltradas.reduce(
-      (acc, v) => acc + (Number(v.precioVentaReal) || 0),
-      0
-    );
+    // Facturación esperada combinando lo ya ingresado + stock restante al precio objetivo
+    const valorStockRestante = prodsFiltrados.reduce((acc, p) => {
+      const disp = Math.max(0, safeNum(p.unidadesCompradas) - safeNum(p.unidadesVendidas));
+      return acc + disp * safeNum(p.precioVentaObjetivo);
+    }, 0);
 
-    // Cuánto de la inversión ya está cubierto y cuánto es beneficio limpio real
-    const fondoRecuperado = Math.min(cajaRealHoy, inversionTotal);
-    const beneficioNetoRealHoy = cajaRealHoy - inversionTotal;
+    const cajaRealHoy = ventasFiltradas.reduce(
+      (acc, v) => acc + safeNum(v.precioVentaReal),
+      0
+    );
+    const facturacionEsperada = cajaRealHoy + valorStockRestante;
+
     const limpioBolsilloHoy = Math.max(0, cajaRealHoy - inversionTotal);
     const beneficioNetoEsperado = facturacionEsperada - inversionTotal;
+    const faltaParaCubrir = Math.max(0, inversionTotal - cajaRealHoy);
 
     return {
       costePrendas,
@@ -569,35 +864,54 @@ export default function App() {
       stockDisponible,
       facturacionEsperada,
       cajaRealHoy,
-      fondoRecuperado,
-      beneficioNetoRealHoy,
       limpioBolsilloHoy,
       beneficioNetoEsperado,
+      faltaParaCubrir,
       porcentajeRecuperacion:
-        inversionTotal > 0
-          ? Math.min(100, (cajaRealHoy / inversionTotal) * 100)
-          : 0,
+        inversionTotal > 0 ? Math.min(100, (cajaRealHoy / inversionTotal) * 100) : 0
     };
   };
 
-  const globalMetrics = useMemo(
-    () => calcularMetricas(null),
-    [lotes, productos, ventas]
-  );
+  const globalMetrics = useMemo(() => calcularMetricas(null), [lotes, productos, ventas]);
   const loteMetrics = useMemo(
     () => (selectedLoteId ? calcularMetricas(selectedLoteId) : null),
     [selectedLoteId, lotes, productos, ventas]
   );
 
-  // Datos para Gráficas del Dashboard
+  // Multicuentas enriquecidas con métricas DAC7
+  const cuentasConDAC7 = useMemo(() => {
+    return cuentas.map((c) => {
+      const ventasCuenta = ventas.filter((v) => v.cuentaId === c.id);
+      const numVentas = ventasCuenta.length;
+      const eurosCuenta = ventasCuenta.reduce((acc, v) => acc + safeNum(v.precioVentaReal), 0);
+      const ratioDAC7 =
+        c.tipo === 'Pro'
+          ? 0
+          : Math.max((numVentas / 30) * 100, (eurosCuenta / 2000) * 100);
+
+      let nivel = 'green';
+      if (c.tipo === 'Pro') nivel = 'pro';
+      else if (ratioDAC7 >= 85) nivel = 'red';
+      else if (ratioDAC7 >= 65) nivel = 'amber';
+
+      return {
+        ...c,
+        numVentas,
+        eurosCuenta,
+        ratioDAC7,
+        nivel
+      };
+    });
+  }, [cuentas, ventas]);
+
+  // Gráficas para el Dashboard
   const chartEvolucion = useMemo(() => {
     const grouped = {};
     [...ventas].reverse().forEach((v) => {
       const dia = v.fecha || 'Hoy';
-      if (!grouped[dia])
-        grouped[dia] = { fecha: dia, ingresos: 0, beneficio: 0 };
-      grouped[dia].ingresos += Number(v.precioVentaReal) || 0;
-      grouped[dia].beneficio += Number(v.beneficioBruto) || 0;
+      if (!grouped[dia]) grouped[dia] = { fecha: dia, ingresos: 0, beneficio: 0 };
+      grouped[dia].ingresos += safeNum(v.precioVentaReal);
+      grouped[dia].beneficio += safeNum(v.beneficioBruto);
     });
     return Object.values(grouped);
   }, [ventas]);
@@ -606,13 +920,12 @@ export default function App() {
     return [...productos]
       .map((p) => {
         const ben =
-          (Number(p.ingresadoReal) || 0) -
-          (Number(p.precioCompra) || 0) * (Number(p.unidadesVendidas) || 0);
+          safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
         return {
-          nombre: p.nombre.length > 16 ? p.nombre.slice(0, 16) + '…' : p.nombre,
-          ingresos: Number(p.ingresadoReal) || 0,
+          nombre: p.nombre.length > 16 ? p.nombre.slice(0, 15) + '…' : p.nombre,
+          ingresos: safeNum(p.ingresadoReal),
           beneficio: Math.max(0, ben),
-          vendidas: Number(p.unidadesVendidas) || 0,
+          vendidas: safeNum(p.unidadesVendidas)
         };
       })
       .filter((p) => p.vendidas > 0)
@@ -620,7 +933,18 @@ export default function App() {
       .slice(0, 6);
   }, [productos]);
 
-  // Exportar CSV compatible con Excel
+  const chartDAC7 = useMemo(() => {
+    return cuentasConDAC7
+      .filter((c) => c.estado !== 'Sin crear')
+      .map((c) => ({
+        cuenta: c.usuarioVinted ? `@${c.usuarioVinted}` : c.dispositivo || 'Cuenta',
+        facturado: c.eurosCuenta,
+        ventas: c.numVentas,
+        nivel: c.nivel
+      }));
+  }, [cuentasConDAC7]);
+
+  // Exportar Reporte Completo a Excel (.CSV UTF-8 BOM)
   const exportarExcelCSV = () => {
     const headers = [
       'Lote',
@@ -628,195 +952,512 @@ export default function App() {
       'Uds Compradas',
       'Uds Vendidas',
       'Stock Disponible',
-      'Precio Compra Ud',
-      'Precio Venta Objetivo',
-      'Ingresado Real Total',
+      'Compra Ud (€)',
+      'Venta Objetivo (€)',
+      'Ingresado Real (€)',
+      'Margen Acumulado (€)'
     ];
     const rows = productos.map((p) => {
-      const loteNom =
-        lotes.find((l) => l.id === p.loteId)?.nombre || 'Sin lote';
-      const disp =
-        (Number(p.unidadesCompradas) || 0) - (Number(p.unidadesVendidas) || 0);
+      const loteNom = lotes.find((l) => l.id === p.loteId)?.nombre || 'Sin lote';
+      const disp = Math.max(0, safeNum(p.unidadesCompradas) - safeNum(p.unidadesVendidas));
+      const ben =
+        safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
       return [
-        `"${loteNom}"`,
-        `"${p.nombre}"`,
-        p.unidadesCompradas,
-        p.unidadesVendidas,
+        `"${loteNom.replace(/"/g, '""')}"`,
+        `"${(p.nombre || '').replace(/"/g, '""')}"`,
+        safeNum(p.unidadesCompradas),
+        safeNum(p.unidadesVendidas),
         disp,
-        p.precioCompra,
-        p.precioVentaObjetivo,
-        p.ingresadoReal || 0,
+        safeNum(p.precioCompra).toFixed(2).replace('.', ','),
+        safeNum(p.precioVentaObjetivo).toFixed(2).replace('.', ','),
+        safeNum(p.ingresadoReal).toFixed(2).replace('.', ','),
+        ben.toFixed(2).replace('.', ',')
       ].join(';');
     });
-    const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\n');
+
+    const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Vinted_Stock_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Vinted_Pro_5050_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    registrarLog('Exportar Excel', 'Descargó informe completo CSV');
+    showToast('Archivo Excel (.CSV) descargado');
   };
 
-  // Clases de Tema Oscuro / Claro
-  const bgMain = darkMode
-    ? 'bg-[#0b0d10] text-zinc-100'
-    : 'bg-slate-50 text-slate-900';
-  const bgCard = darkMode
-    ? 'bg-[#13161b] border-zinc-800/90'
-    : 'bg-white border-slate-200 shadow-sm';
-  const bgInput = darkMode
-    ? 'bg-[#1a1e25] border-zinc-700/80 text-zinc-100 placeholder-zinc-500'
-    : 'bg-slate-100 border-slate-300 text-slate-900 placeholder-slate-400';
-  const textMuted = darkMode ? 'text-zinc-400' : 'text-slate-500';
+  // ==========================================================================
+  // TOKENS VISUALES: MODO OSCURO OBSIDIANA FUTURISTA + MODO CLARO CRISTAL
+  // ==========================================================================
+  const theme = {
+    bg: darkMode ? 'bg-[#07090d] text-zinc-100' : 'bg-[#f3f6fa] text-slate-900',
+    header: darkMode
+      ? 'bg-[#090c12]/80 border-white/[0.07] backdrop-blur-xl'
+      : 'bg-white/85 border-slate-200/90 backdrop-blur-xl shadow-sm',
+    card: darkMode
+      ? 'bg-[#0f131a]/85 border-white/[0.07] backdrop-blur-xl shadow-xl shadow-black/25'
+      : 'bg-white/95 border-slate-200/90 backdrop-blur-xl shadow-sm',
+    cardInteractive: darkMode
+      ? 'bg-[#0f131a]/85 border-white/[0.07] hover:border-[#00b6bd]/55 hover:shadow-[0_0_28px_-8px_rgba(0,182,189,0.28)]'
+      : 'bg-white border-slate-200 hover:border-[#00b6bd] hover:shadow-md',
+    subtle: darkMode
+      ? 'bg-[#141923]/90 border-white/[0.06]'
+      : 'bg-slate-100/85 border-slate-200/80',
+    input: darkMode
+      ? 'bg-[#0a0d13] border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:border-[#00b6bd] focus:ring-2 focus:ring-[#00b6bd]/20'
+      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-[#00b6bd] focus:ring-2 focus:ring-[#00b6bd]/20',
+    muted: darkMode ? 'text-zinc-400' : 'text-slate-500',
+    divider: darkMode ? 'border-white/[0.07]' : 'border-slate-200',
+    chartGrid: darkMode ? '#1e2430' : '#e2e8f0',
+    chartTooltipBg: darkMode ? '#0f131a' : '#ffffff',
+    chartTooltipBorder: darkMode ? '#262f3f' : '#cbd5e1'
+  };
+
+  const hasDacAlert = cuentasConDAC7.some((c) => c.nivel === 'red' || c.nivel === 'amber');
+
+  // ==========================================================================
+  // ESTILOS EMBEBIDOS PARA MICROANIMACIONES Y EFECTOS FUTURISTAS SIN LIBRERÍAS
+  // ==========================================================================
+  const futuristicStyles = (
+    <style>{`
+      @keyframes vcFadeUp {
+        from { opacity: 0; transform: translateY(10px) scale(0.992); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes vcShake {
+        0%, 100% { transform: translateX(0); }
+        20% { transform: translateX(-8px); }
+        40% { transform: translateX(8px); }
+        60% { transform: translateX(-5px); }
+        80% { transform: translateX(5px); }
+      }
+      @keyframes vcAura {
+        0%, 100% { transform: translate(0px, 0px) scale(1); opacity: 0.45; }
+        50% { transform: translate(18px, -14px) scale(1.08); opacity: 0.7; }
+      }
+      .vc-animate-in {
+        animation: vcFadeUp 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      }
+      .vc-shake {
+        animation: vcShake 0.42s ease-in-out;
+      }
+      .vc-aura-slow {
+        animation: vcAura 9s ease-in-out infinite;
+      }
+      .vc-grid-bg {
+        background-size: 36px 36px;
+        background-image: linear-gradient(to right, rgba(0, 182, 189, 0.045) 1px, transparent 1px),
+                          linear-gradient(to bottom, rgba(0, 182, 189, 0.045) 1px, transparent 1px);
+      }
+    `}</style>
+  );
+
+  // ==========================================================================
+  // PORTAL DE ACCESO DE SEGURIDAD DUAL (ESTEBAN & MIGUEL)
+  // ==========================================================================
+  if (!authenticatedAdmin) {
+    return (
+      <div
+        className={`min-h-screen relative overflow-hidden flex items-center justify-center p-4 transition-colors duration-300 ${theme.bg} vc-grid-bg`}
+      >
+        {futuristicStyles}
+
+        {/* Luces ambientales cian y esmeralda */}
+        <div className="pointer-events-none fixed -top-32 -left-24 w-96 h-96 rounded-full bg-[#00b6bd]/20 blur-[120px] vc-aura-slow" />
+        <div className="pointer-events-none fixed -bottom-32 -right-24 w-96 h-96 rounded-full bg-emerald-500/15 blur-[130px] vc-aura-slow" />
+
+        {/* Botón superior derecho de tema */}
+        <button
+          onClick={() => setDarkMode(!darkMode)}
+          className={`fixed top-5 right-5 p-2.5 rounded-xl border transition cursor-pointer ${theme.card}`}
+          title="Alternar Modo Oscuro / Claro"
+        >
+          {darkMode ? (
+            <Sun size={17} className="text-amber-400" />
+          ) : (
+            <Moon size={17} className="text-slate-700" />
+          )}
+        </button>
+
+        {/* Tarjeta de Login Glassmorphic */}
+        <div
+          className={`w-full max-w-md rounded-3xl border p-7 sm:p-9 relative z-10 vc-animate-in ${
+            loginShake ? 'vc-shake' : ''
+          } ${theme.card}`}
+        >
+          {/* Insignia Superior */}
+          <div className="flex flex-col items-center text-center mb-7">
+            <div className="relative mb-4">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#07090d] font-black text-2xl shadow-[0_0_30px_rgba(0,182,189,0.45)]">
+                V
+              </div>
+              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#07090d] flex items-center justify-center border border-[#00b6bd]/50">
+                <Lock size={11} className="text-[#00b6bd]" />
+              </span>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest bg-[#00b6bd]/10 text-[#00b6bd] border border-[#00b6bd]/25 mb-2.5">
+              <ShieldCheck size={12} /> Acceso Privado Encriptado
+            </div>
+
+            <h1 className="text-2xl font-extrabold tracking-tight">
+              VINTED CONTROL <span className="text-[#00b6bd]">50·50</span>
+            </h1>
+            <p className={`text-xs mt-1 ${theme.muted}`}>
+              Terminal financiera compartida · Esteban & Miguel
+            </p>
+          </div>
+
+          {/* Selección rápida de perfil de socio */}
+          <div className="grid grid-cols-2 gap-2.5 mb-5">
+            {[
+              { id: 'esteban', label: 'Socio: Esteban' },
+              { id: 'miguel', label: 'Socio: Miguel' }
+            ].map((p) => {
+              const selected = loginUsername.trim().toLowerCase() === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername(p.id);
+                    setLoginError('');
+                  }}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                    selected
+                      ? 'bg-[#00b6bd]/15 border-[#00b6bd] text-[#00b6bd] shadow-[0_0_15px_rgba(0,182,189,0.2)]'
+                      : `${theme.subtle} ${theme.muted} hover:text-current`
+                  }`}
+                >
+                  <UserCheck size={14} />
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Formulario de Credenciales */}
+          <form onSubmit={handlePartnerLogin} className="space-y-4">
+            <div>
+              <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${theme.muted}`}>
+                Usuario de Socio
+              </label>
+              <input
+                type="text"
+                required
+                autoComplete="username"
+                placeholder="esteban o miguel"
+                value={loginUsername}
+                onChange={(e) => {
+                  setLoginUsername(e.target.value);
+                  setLoginError('');
+                }}
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-medium outline-none transition ${theme.input}`}
+              />
+            </div>
+
+            <div>
+              <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${theme.muted}`}>
+                Clave de Seguridad
+              </label>
+              <div className="relative">
+                <input
+                  type={showLoginPass ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  placeholder="••••••••••••"
+                  value={loginPassword}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value);
+                    setLoginError('');
+                  }}
+                  className={`w-full pl-4 pr-11 py-3 rounded-xl border text-sm font-medium outline-none transition ${theme.input}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPass(!showLoginPass)}
+                  className={`absolute right-3.5 top-1/2 -translate-y-1/2 ${theme.muted} hover:text-current cursor-pointer`}
+                >
+                  {showLoginPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <label className="flex items-center justify-between text-xs cursor-pointer select-none pt-0.5">
+              <span className={`flex items-center gap-2 ${theme.muted}`}>
+                <input
+                  type="checkbox"
+                  checked={rememberDevice}
+                  onChange={(e) => setRememberDevice(e.target.checked)}
+                  className="rounded accent-[#00b6bd] w-3.5 h-3.5"
+                />
+                Mantener sesión iniciada en este dispositivo
+              </span>
+            </label>
+
+            {loginError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-medium flex items-center gap-2">
+                <AlertTriangle size={15} className="shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-sm tracking-wide shadow-[0_0_25px_rgba(0,182,189,0.35)] transition-all cursor-pointer flex items-center justify-center gap-2"
+            >
+              <KeyRound size={16} />
+              Desbloquear Panel 50/50
+            </button>
+          </form>
+
+          {/* Estado de Sincronización con Firebase */}
+          <div className={`mt-6 pt-4 border-t ${theme.divider} flex items-center justify-between text-[11px] ${theme.muted}`}>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  fbError ? 'bg-amber-400' : syncReady ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'
+                }`}
+              />
+              {fbError ? 'Aviso Firebase' : 'Cloud DB vinted-2422a Online'}
+            </span>
+            <span>Sincronización Tiempo Real</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================================
+  // PANEL PRINCIPAL DESBLOQUEADO (ESTEBAN / MIGUEL)
+  // ==========================================================================
+  const navItems = [
+    { id: 'lotes', label: 'Lotes y Stock', icon: FolderKanban },
+    { id: 'dashboard', label: 'Gráficas y Caja', icon: LayoutDashboard },
+    { id: 'cuentas', label: 'Multicuentas', icon: Smartphone, alert: hasDacAlert },
+    { id: 'admin', label: 'Admin y Seguridad', icon: ShieldCheck }
+  ];
 
   return (
-    <div
-      className={`min-h-screen ${bgMain} font-sans transition-colors duration-200`}
-    >
-      {/* BARRA SUPERIOR */}
-      <header className={`sticky top-0 z-30 border-b ${bgCard} px-4 py-3`}>
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#00b6bd] flex items-center justify-center text-black font-black text-lg shadow-lg shadow-[#00b6bd]/20">
+    <div className={`min-h-screen relative pb-20 md:pb-10 transition-colors duration-300 ${theme.bg} vc-grid-bg`}>
+      {futuristicStyles}
+
+      {/* Resplandor ambiental sutil de fondo */}
+      {darkMode && (
+        <div className="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-[680px] h-40 bg-[#00b6bd]/10 blur-[110px] z-0" />
+      )}
+
+      {/* NOTIFICACIÓN TOAST FLOTANTE */}
+      {toast && (
+        <div
+          className={`fixed bottom-20 md:bottom-6 right-5 z-50 px-4 py-3 rounded-2xl border backdrop-blur-xl text-xs font-bold shadow-2xl flex items-center gap-2.5 vc-animate-in ${
+            toast.type === 'error'
+              ? 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+              : 'bg-[#0f131a]/95 border-[#00b6bd]/45 text-white'
+          }`}
+        >
+          {toast.type === 'error' ? (
+            <AlertTriangle size={15} className="text-rose-400 shrink-0" />
+          ) : (
+            <Check size={15} className="text-[#00b6bd] shrink-0" />
+          )}
+          <span>{toast.msg}</span>
+        </div>
+      )}
+
+      {/* CABECERA SUPERIOR STICKY */}
+      <header className={`sticky top-0 z-30 border-b ${theme.header}`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          {/* Logo y Estado de Sincronización */}
+          <button
+            onClick={() => {
+              setActiveTab('lotes');
+              setSelectedLoteId(null);
+            }}
+            className="flex items-center gap-3 text-left cursor-pointer group"
+          >
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#07090d] font-black text-base shadow-[0_0_20px_rgba(0,182,189,0.35)] group-hover:scale-105 transition-transform">
               V
             </div>
             <div>
-              <h1 className="font-bold text-base tracking-tight leading-none">
-                Vinted Control <span className="text-[#00b6bd]">50/50</span>
-              </h1>
-              <p className={`text-xs mt-0.5 ${textMuted}`}>
-                Panel Miguel & Esteban
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold text-sm sm:text-base tracking-tight">
+                  VINTED CONTROL <span className="text-[#00b6bd]">// 50·50</span>
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  SYNC
+                </span>
+              </div>
+              <p className={`text-[11px] leading-none mt-0.5 ${theme.muted}`}>
+                Base de datos compartida en vivo
               </p>
             </div>
-          </div>
+          </button>
 
-          {/* NAVEGACIÓN PRINCIPAL */}
-          <nav className="flex items-center gap-1 overflow-x-auto">
-            {[
-              { id: 'lotes', label: 'Lotes y Stock', icon: FolderKanban },
-              {
-                id: 'dashboard',
-                label: 'Gráficas y Caja',
-                icon: LayoutDashboard,
-              },
-              { id: 'cuentas', label: 'Multicuentas', icon: Smartphone },
-              { id: 'admin', label: 'Admin', icon: ShieldCheck },
-            ].map((tab) => {
+          {/* Navegación Desktop */}
+          <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl border border-white/[0.05] bg-black/10">
+            {navItems.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  className={`relative flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                     active
-                      ? 'bg-[#00b6bd] text-black shadow-sm'
-                      : `${textMuted} hover:text-current`
+                      ? 'bg-[#00b6bd] text-[#07090d] shadow-[0_0_18px_rgba(0,182,189,0.4)]'
+                      : `${theme.muted} hover:text-current`
                   }`}
                 >
                   <Icon size={15} />
                   <span>{tab.label}</span>
+                  {tab.alert && (
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping absolute top-1.5 right-1.5" />
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          {/* SELECTOR SOCIO ACTIVO + TEMA */}
+          {/* Insignia del Socio Autenticado + Tema + Bloquear Sesión */}
           <div className="flex items-center gap-2">
             <div
-              className={`flex items-center rounded-lg p-0.5 border ${bgInput}`}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${theme.subtle}`}
+              title={`Sesión verificada como ${authenticatedAdmin}`}
             >
-              {['Esteban', 'Miguel'].map((socio) => (
-                <button
-                  key={socio}
-                  onClick={() => setActiveAdmin(socio)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    activeAdmin === socio
-                      ? 'bg-[#00b6bd] text-black'
-                      : textMuted
-                  }`}
-                >
-                  {socio}
-                </button>
-              ))}
+              <span className="w-5 h-5 rounded-lg bg-[#00b6bd]/20 text-[#00b6bd] flex items-center justify-center font-black text-[11px]">
+                {authenticatedAdmin[0]}
+              </span>
+              <span className="hidden sm:inline">{authenticatedAdmin}</span>
             </div>
+
             <button
               onClick={() => setDarkMode(!darkMode)}
-              className={`p-2 rounded-lg border ${bgCard} hover:border-[#00b6bd] transition cursor-pointer`}
-              title="Cambiar tema Oscuro / Claro"
+              className={`p-2 rounded-xl border transition cursor-pointer ${theme.subtle} hover:border-[#00b6bd]/50`}
+              title="Cambiar Modo Oscuro / Claro"
             >
               {darkMode ? (
                 <Sun size={16} className="text-amber-400" />
               ) : (
-                <Moon size={16} />
+                <Moon size={16} className="text-slate-700" />
               )}
+            </button>
+
+            <button
+              onClick={handlePartnerLogout}
+              className={`p-2 rounded-xl border transition cursor-pointer ${theme.subtle} text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/40`}
+              title="Cerrar y bloquear sesión"
+            >
+              <LogOut size={16} />
             </button>
           </div>
         </div>
       </header>
 
-      {/* AVISO SI FALTA CONFIGURAR FIREBASE */}
+      {/* ALERTA DE CONEXIÓN FIREBASE SI FALLA ALGUNA REGLA */}
       {fbError && (
-        <div className="max-w-7xl mx-auto px-4 mt-4">
-          <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-sm">
-            <div className="flex items-center gap-2.5 text-amber-300">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-4 relative z-10">
+          <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+            <div className="flex items-center gap-2.5 text-amber-300 font-medium">
               <AlertTriangle size={18} />
               <span>{fbError}</span>
             </div>
             <button
               onClick={initConnection}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 text-black font-semibold text-xs cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 text-black font-bold text-xs cursor-pointer"
             >
-              <RefreshCw size={14} /> Reintentar conexión
+              <RefreshCw size={13} /> Reintentar
             </button>
           </div>
         </div>
       )}
 
-      <main className="max-w-7xl mx-auto p-4 md:p-6 space-y-6">
-        {/* =========================================================
-            PESTAÑA 1: ESPACIOS DE LOTES Y STOCK
-           ========================================================= */}
+      {/* CONTENIDO PRINCIPAL */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 relative z-10">
+        {/* ==================================================================
+            PESTAÑA 1A: VISTA GENERAL DE ESPACIOS DE LOTES
+           ================================================================== */}
         {activeTab === 'lotes' && !selectedLote && (
-          <div className="space-y-6">
-            {/* Crear Nuevo Lote */}
-            <div className={`p-5 rounded-2xl border ${bgCard}`}>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-[#00b6bd] mb-3">
-                Crear Nuevo Espacio de Lote
-              </h2>
-              <form
-                onSubmit={crearLote}
-                className="flex flex-col sm:flex-row gap-3"
-              >
+          <div key="lotes-overview" className="space-y-6 vc-animate-in">
+            {/* Barra rápida superior de métricas globales */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className={`p-4 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Lotes Activos
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums">{lotes.length}</p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  {globalMetrics.stockDisponible} prendas disponibles
+                </span>
+              </div>
+              <div className={`p-4 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Invertido Global
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums">
+                  {fmt(globalMetrics.inversionTotal)}
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  {fmt(globalMetrics.inversionTotal / 2)} por socio
+                </span>
+              </div>
+              <div className={`p-4 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Caja Ingresada Hoy
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-[#00b6bd]">
+                  {fmt(globalMetrics.cajaRealHoy)}
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  {globalMetrics.udsVendidas} ventas cerradas
+                </span>
+              </div>
+              <div className={`p-4 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Limpio 50/50 Hoy
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
+                  {fmt(globalMetrics.limpioBolsilloHoy / 2)}
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>Neto libre para cada socio</span>
+              </div>
+            </div>
+
+            {/* Crear Nuevo Espacio de Lote */}
+            <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card}`}>
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
+                <Sparkles size={14} /> Nuevo Espacio de Lote
+              </div>
+              <form onSubmit={crearLote} className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
-                  placeholder="Ej: Lote #1 Invierno Zapatillas..."
+                  placeholder="Ej: Lote #1 Zapatillas Running Invierno..."
                   value={nuevoLoteNombre}
                   onChange={(e) => setNuevoLoteNombre(e.target.value)}
-                  className={`flex-1 px-4 py-2.5 rounded-xl border text-sm focus:outline-none focus:border-[#00b6bd] ${bgInput}`}
+                  className={`flex-1 px-4 py-3 rounded-xl border text-sm outline-none transition ${theme.input}`}
                 />
                 <button
                   type="submit"
-                  className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a0a6] text-black font-bold text-sm transition cursor-pointer"
+                  className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-sm shadow-[0_0_20px_rgba(0,182,189,0.28)] transition-all cursor-pointer"
                 >
-                  <Plus size={18} /> Crear Lote y Entrar
+                  <Plus size={18} strokeWidth={2.5} /> Crear Lote y Entrar
                 </button>
               </form>
             </div>
 
-            {/* Lista de Lotes Creados */}
+            {/* Cuadrícula de Lotes */}
             {lotes.length === 0 ? (
-              <div className={`p-12 rounded-2xl border text-center ${bgCard}`}>
-                <ShoppingBag
-                  size={38}
-                  className="mx-auto mb-3 text-[#00b6bd] opacity-80"
-                />
-                <p className="font-semibold text-base">
-                  Aún no tenéis ningún lote creado
-                </p>
-                <p className={`text-xs mt-1 ${textMuted}`}>
-                  Escribe arriba el nombre de vuestro primer pedido para abrir
-                  su espacio de productos.
+              <div className={`p-14 rounded-3xl border text-center ${theme.card}`}>
+                <div className="w-14 h-14 rounded-2xl bg-[#00b6bd]/10 border border-[#00b6bd]/25 flex items-center justify-center mx-auto mb-4">
+                  <ShoppingBag size={28} className="text-[#00b6bd]" />
+                </div>
+                <p className="font-bold text-base">Todavía no hay espacios de lote creados</p>
+                <p className={`text-xs mt-1 max-w-md mx-auto ${theme.muted}`}>
+                  Crea vuestro primer pedido arriba para añadir artículos, fotos, gasto general de destacados y controlar el reparto 50/50.
                 </p>
               </div>
             ) : (
@@ -827,55 +1468,55 @@ export default function App() {
                     <div
                       key={lote.id}
                       onClick={() => setSelectedLoteId(lote.id)}
-                      className={`p-5 rounded-2xl border ${bgCard} hover:border-[#00b6bd] transition cursor-pointer flex flex-col justify-between gap-4`}
+                      className={`p-5 rounded-2xl border transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 group ${theme.cardInteractive}`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <h3 className="font-bold text-base">{lote.nombre}</h3>
-                          <p className={`text-xs mt-0.5 ${textMuted}`}>
-                            Stock: {m.stockDisponible} disp. / {m.udsCompradas}{' '}
-                            uds
+                          <h3 className="font-extrabold text-base group-hover:text-[#00b6bd] transition-colors">
+                            {lote.nombre}
+                          </h3>
+                          <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                            Stock: <strong className="text-current">{m.stockDisponible}</strong> disp. de{' '}
+                            {m.udsCompradas} uds
                           </p>
                         </div>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            eliminarLote(lote);
+                            solicitarEliminarLote(lote);
                           }}
-                          className="p-1.5 rounded-lg text-zinc-500 hover:text-red-400 transition"
+                          className={`p-2 rounded-xl ${theme.subtle} ${theme.muted} hover:text-rose-400 hover:border-rose-500/40 transition cursor-pointer`}
                           title="Eliminar lote"
                         >
-                          <Trash2 size={15} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className={`p-2.5 rounded-xl border ${bgInput}`}>
-                          <span className={textMuted}>Invertido Total</span>
-                          <p className="font-bold text-sm mt-0.5">
+                      <div className="grid grid-cols-2 gap-2.5 text-xs">
+                        <div className={`p-3 rounded-xl border ${theme.subtle}`}>
+                          <span className={theme.muted}>Invertido Lote</span>
+                          <p className="font-extrabold text-sm mt-0.5 tabular-nums">
                             {fmt(m.inversionTotal)}
                           </p>
                         </div>
-                        <div className={`p-2.5 rounded-xl border ${bgInput}`}>
-                          <span className={textMuted}>Ingresado Hoy</span>
-                          <p className="font-bold text-sm mt-0.5 text-[#00b6bd]">
+                        <div className={`p-3 rounded-xl border ${theme.subtle}`}>
+                          <span className={theme.muted}>Ingresado Hoy</span>
+                          <p className="font-extrabold text-sm mt-0.5 tabular-nums text-[#00b6bd]">
                             {fmt(m.cajaRealHoy)}
                           </p>
                         </div>
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className={textMuted}>
-                            Recuperación inversión
-                          </span>
-                          <span className="font-semibold">
+                        <div className="flex justify-between text-xs mb-1.5">
+                          <span className={theme.muted}>Break-Even del lote</span>
+                          <span className="font-bold tabular-nums text-[#00b6bd]">
                             {m.porcentajeRecuperacion.toFixed(0)}%
                           </span>
                         </div>
-                        <div className="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
+                        <div className="w-full h-2 rounded-full bg-zinc-800/70 overflow-hidden">
                           <div
-                            className="h-full bg-[#00b6bd] transition-all"
+                            className="h-full rounded-full bg-gradient-to-r from-[#00b6bd] to-emerald-400 transition-all duration-700 ease-out"
                             style={{ width: `${m.porcentajeRecuperacion}%` }}
                           />
                         </div>
@@ -888,147 +1529,149 @@ export default function App() {
           </div>
         )}
 
-        {/* =========================================================
-            DENTRO DEL ESPACIO DE UN LOTE CONCRETO
-           ========================================================= */}
+        {/* ==================================================================
+            PESTAÑA 1B: DENTRO DEL ESPACIO DE UN LOTE CONCRETO
+           ================================================================== */}
         {activeTab === 'lotes' && selectedLote && loteMetrics && (
-          <div className="space-y-5">
-            {/* Cabecera del Lote + Botón Volver */}
+          <div key={`lote-${selectedLote.id}`} className="space-y-5 vc-animate-in">
+            {/* Barra de retorno + Selector rápido de lote */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 onClick={() => setSelectedLoteId(null)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold ${bgCard} hover:border-[#00b6bd] cursor-pointer`}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${theme.card} hover:border-[#00b6bd]`}
               >
-                <ArrowLeft size={15} /> Volver a todos los Lotes
+                <ArrowLeft size={15} /> Volver a Lotes
               </button>
-              <h2 className="text-lg font-extrabold tracking-tight">
-                {selectedLote.nombre}
-              </h2>
+
+              <div className="flex items-center gap-2.5">
+                <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#00b6bd]/15 text-[#00b6bd] border border-[#00b6bd]/30">
+                  {loteMetrics.stockDisponible} uds disponibles
+                </span>
+                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                  {selectedLote.nombre}
+                </h2>
+              </div>
             </div>
 
-            {/* Resumen del Lote + Reparto 50/50 + Apartado General de Destacados */}
+            {/* 3 Tarjetas Superiores del Lote */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* Bloque 1: Números clave del lote */}
-              <div className={`p-4 rounded-2xl border ${bgCard} space-y-2.5`}>
-                <span className="text-xs font-bold uppercase tracking-wider text-[#00b6bd]">
+              {/* 1. Inversión y Caja */}
+              <div className={`p-5 rounded-2xl border ${theme.card} space-y-2.5`}>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
                   Inversión y Caja del Lote
                 </span>
                 <div className="flex justify-between text-xs">
-                  <span className={textMuted}>Coste Prendas:</span>
-                  <span className="font-semibold">
-                    {fmt(loteMetrics.costePrendas)}
-                  </span>
+                  <span className={theme.muted}>Coste Prendas ({loteMetrics.udsCompradas} uds):</span>
+                  <span className="font-bold tabular-nums">{fmt(loteMetrics.costePrendas)}</span>
                 </div>
                 <div className="flex justify-between text-xs">
-                  <span className={textMuted}>
-                    Gasto Total Destacados + Envío:
-                  </span>
-                  <span className="font-semibold">
+                  <span className={theme.muted}>Destacados + Envío Lote:</span>
+                  <span className="font-bold tabular-nums">
                     {fmt(loteMetrics.totalDestacados + loteMetrics.totalEnvio)}
                   </span>
                 </div>
-                <div className="flex justify-between text-sm font-bold pt-1 border-t border-zinc-800">
+                <div className={`flex justify-between text-sm font-extrabold pt-2 border-t ${theme.divider}`}>
                   <span>Inversión Total (Reinvertir):</span>
-                  <span>{fmt(loteMetrics.inversionTotal)}</span>
+                  <span className="tabular-nums">{fmt(loteMetrics.inversionTotal)}</span>
                 </div>
-                <div className="flex justify-between text-sm font-bold text-[#00b6bd]">
-                  <span>
-                    Caja Real Hoy ({loteMetrics.udsVendidas} vendidas):
-                  </span>
-                  <span>{fmt(loteMetrics.cajaRealHoy)}</span>
+                <div className="flex justify-between text-sm font-extrabold text-[#00b6bd]">
+                  <span>Caja Real Hoy ({loteMetrics.udsVendidas} vend.):</span>
+                  <span className="tabular-nums">{fmt(loteMetrics.cajaRealHoy)}</span>
                 </div>
               </div>
 
-              {/* Bloque 2: Reparto 50/50 Esteban y Miguel */}
-              <div className={`p-4 rounded-2xl border ${bgCard} space-y-2.5`}>
-                <span className="text-xs font-bold uppercase tracking-wider text-[#00b6bd]">
-                  Reparto 50 / 50 (Esteban y Miguel)
+              {/* 2. Reparto Exacto 50/50 */}
+              <div className={`p-5 rounded-2xl border ${theme.card} space-y-2.5`}>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                  Reparto 50 / 50 · Esteban & Miguel
                 </span>
                 <div className="flex justify-between text-xs">
-                  <span className={textMuted}>
-                    Guardar Reinversión (50% c/u):
-                  </span>
-                  <span className="font-semibold">
-                    {fmt(loteMetrics.inversionTotal / 2)} cada uno
+                  <span className={theme.muted}>Fondo Reinversión (50% c/u):</span>
+                  <span className="font-bold tabular-nums">
+                    {fmt(loteMetrics.inversionTotal / 2)} c/u
                   </span>
                 </div>
                 <div className="flex justify-between text-xs">
-                  <span className={textMuted}>
-                    Beneficio Esperado (100% vendido):
-                  </span>
-                  <span className="font-semibold">
+                  <span className={theme.muted}>Beneficio Esperado (100% vendido):</span>
+                  <span className="font-bold tabular-nums">
                     {fmt(loteMetrics.beneficioNetoEsperado / 2)} c/u
                   </span>
                 </div>
-                <div className="flex justify-between text-sm font-bold pt-1 border-t border-zinc-800 text-emerald-400">
+                <div
+                  className={`flex justify-between text-sm font-extrabold pt-2 border-t ${theme.divider} text-emerald-400`}
+                >
                   <span>Limpio al Bolsillo Hoy:</span>
-                  <span>{fmt(loteMetrics.limpioBolsilloHoy / 2)} c/u</span>
+                  <span className="tabular-nums">{fmt(loteMetrics.limpioBolsilloHoy / 2)} c/u</span>
                 </div>
-                <p className={`text-[11px] ${textMuted}`}>
-                  {loteMetrics.cajaRealHoy < loteMetrics.inversionTotal
-                    ? `Faltan ${fmt(
-                        loteMetrics.inversionTotal - loteMetrics.cajaRealHoy
-                      )} para cubrir toda la inversión del lote.`
-                    : '¡Inversión del lote 100% recuperada! Todo lo nuevo es beneficio limpio.'}
+                <p className={`text-[11px] leading-relaxed ${theme.muted}`}>
+                  {loteMetrics.faltaParaCubrir > 0
+                    ? `Faltan ${fmt(loteMetrics.faltaParaCubrir)} para recuperar el 100% de lo invertido en este lote.`
+                    : '¡Inversión 100% cubierta! Cada venta nueva entra limpia 50/50.'}
                 </p>
               </div>
 
-              {/* Bloque 3: Apartado General de Destacados del Lote */}
-              <div className={`p-4 rounded-2xl border ${bgCard} space-y-3`}>
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#00b6bd]">
-                  <Sparkles size={14} /> Gasto General en Destacar y Envío
+              {/* 3. Apartado General de Destacados y Envío */}
+              <div className={`p-5 rounded-2xl border ${theme.card} space-y-3`}>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                    <Sparkles size={14} /> Destacados y Envío del Lote
+                  </span>
+                  {gastosSavedBadge && (
+                    <span className="text-[11px] font-bold text-emerald-400">Guardado ✓</span>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className={`block text-[11px] mb-1 ${textMuted}`}>
+                    <label className={`block text-[11px] font-medium mb-1 ${theme.muted}`}>
                       Total Destacados (€)
                     </label>
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       value={gastoDestacadosInput}
                       onChange={(e) => setGastoDestacadosInput(e.target.value)}
-                      className={`w-full px-3 py-1.5 rounded-lg border text-sm ${bgInput}`}
+                      className={`w-full px-3 py-2 rounded-xl border text-sm font-bold tabular-nums outline-none ${theme.input}`}
                     />
                   </div>
                   <div>
-                    <label className={`block text-[11px] mb-1 ${textMuted}`}>
+                    <label className={`block text-[11px] font-medium mb-1 ${theme.muted}`}>
                       Envío Proveedor (€)
                     </label>
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       value={gastoEnvioInput}
                       onChange={(e) => setGastoEnvioInput(e.target.value)}
-                      className={`w-full px-3 py-1.5 rounded-lg border text-sm ${bgInput}`}
+                      className={`w-full px-3 py-2 rounded-xl border text-sm font-bold tabular-nums outline-none ${theme.input}`}
                     />
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={guardarGastosLote}
-                  className="w-full py-2 rounded-xl bg-[#00b6bd] hover:bg-[#00a0a6] text-black font-bold text-xs transition cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#07090d] font-extrabold text-xs transition cursor-pointer"
                 >
-                  Guardar Gastos del Lote
+                  Actualizar Gastos del Lote
                 </button>
               </div>
             </div>
 
-            {/* Barra Rápida para Añadir Producto al Lote */}
+            {/* Formulario en Una Sola Barra para Añadir Producto */}
             <form
               onSubmit={agregarProducto}
-              className={`p-4 rounded-2xl border ${bgCard} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end`}
+              className={`p-4 sm:p-5 rounded-2xl border ${theme.card} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end`}
             >
-              <div>
-                <label className={`block text-[11px] mb-1 ${textMuted}`}>
-                  Foto Producto
+              <div className="lg:col-span-2">
+                <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
+                  Foto Artículo
                 </label>
                 <label
-                  className={`flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${bgInput} hover:border-[#00b6bd]`}
+                  className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition ${theme.subtle} hover:border-[#00b6bd]`}
                 >
-                  <Upload size={14} />
-                  <span className="truncate">
-                    {prodForm.foto ? 'Foto lista ✓' : 'Subir foto'}
-                  </span>
+                  <Upload size={14} className="text-[#00b6bd]" />
+                  <span className="truncate">{prodForm.foto ? 'Foto lista ✓' : 'Subir foto'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -1038,213 +1681,216 @@ export default function App() {
                 </label>
               </div>
 
-              <div className="lg:col-span-2">
-                <label className={`block text-[11px] mb-1 ${textMuted}`}>
-                  Nombre del Artículo
+              <div className="lg:col-span-4">
+                <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
+                  Nombre del Artículo *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ej: Nike Vomero 18..."
+                  placeholder="Ej: Nike Vomero 18 / Hoka Clifton..."
                   value={prodForm.nombre}
-                  onChange={(e) =>
-                    setProdForm({ ...prodForm, nombre: e.target.value })
-                  }
-                  className={`w-full px-3 py-2 rounded-xl border text-sm ${bgInput}`}
+                  onChange={(e) => setProdForm({ ...prodForm, nombre: e.target.value })}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
                 />
               </div>
 
-              <div>
-                <label className={`block text-[11px] mb-1 ${textMuted}`}>
-                  Uds. Compradas
+              <div className="lg:col-span-1">
+                <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
+                  Uds. *
                 </label>
                 <input
                   type="number"
                   required
                   min="1"
-                  placeholder="36"
+                  placeholder="1"
                   value={prodForm.unidadesCompradas}
                   onChange={(e) =>
-                    setProdForm({
-                      ...prodForm,
-                      unidadesCompradas: e.target.value,
-                    })
+                    setProdForm({ ...prodForm, unidadesCompradas: e.target.value })
                   }
-                  className={`w-full px-3 py-2 rounded-xl border text-sm ${bgInput}`}
+                  className={`w-full px-2.5 py-2.5 rounded-xl border text-sm text-center font-bold outline-none ${theme.input}`}
                 />
               </div>
 
-              <div>
-                <label className={`block text-[11px] mb-1 ${textMuted}`}>
-                  Compra / Venta (€)
+              <div className="lg:col-span-2">
+                <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
+                  Coste Ud. (€) *
                 </label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    placeholder="Coste"
-                    value={prodForm.precioCompra}
-                    onChange={(e) =>
-                      setProdForm({ ...prodForm, precioCompra: e.target.value })
-                    }
-                    className={`w-1/2 px-2.5 py-2 rounded-xl border text-sm ${bgInput}`}
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    placeholder="Venta"
-                    value={prodForm.precioVenta}
-                    onChange={(e) =>
-                      setProdForm({ ...prodForm, precioVenta: e.target.value })
-                    }
-                    className={`w-1/2 px-2.5 py-2 rounded-xl border text-sm ${bgInput}`}
-                  />
-                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  placeholder="0,00"
+                  value={prodForm.precioCompra}
+                  onChange={(e) => setProdForm({ ...prodForm, precioCompra: e.target.value })}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
+                />
               </div>
 
-              <button
-                type="submit"
-                className="flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-xl bg-[#00b6bd] hover:bg-[#00a0a6] text-black font-bold text-sm transition cursor-pointer"
-              >
-                <Plus size={16} /> Añadir
-              </button>
+              <div className="lg:col-span-2">
+                <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
+                  Venta Obj. (€) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  placeholder="80,00"
+                  value={prodForm.precioVenta}
+                  onChange={(e) => setProdForm({ ...prodForm, precioVenta: e.target.value })}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
+                />
+              </div>
+
+              <div className="lg:col-span-1">
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 cursor-pointer transition"
+                >
+                  <Plus size={16} strokeWidth={2.5} /> Añadir
+                </button>
+              </div>
             </form>
 
-            {/* Tabla Compacta Tipo Excel Mejorado */}
-            <div className={`rounded-2xl border ${bgCard} overflow-hidden`}>
-              <div className="p-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+            {/* Tabla Compacta Estilo Excel Pro */}
+            <div className={`rounded-2xl border ${theme.card} overflow-hidden`}>
+              <div className={`p-3.5 border-b ${theme.divider} flex flex-wrap items-center justify-between gap-2`}>
                 <div className="relative flex-1 max-w-xs">
                   <Search
                     size={14}
-                    className={`absolute left-3 top-1/2 -translate-y-1/2 ${textMuted}`}
+                    className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${theme.muted}`}
                   />
                   <input
                     type="text"
-                    placeholder="Buscar prenda en este lote..."
+                    placeholder="Filtrar prenda en este lote..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className={`w-full pl-8 pr-3 py-1.5 rounded-lg border text-xs ${bgInput}`}
+                    className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${theme.input}`}
                   />
                 </div>
-                <span className={`text-xs ${textMuted}`}>
-                  {productos.filter((p) => p.loteId === selectedLote.id).length}{' '}
-                  modelos
+                <span className={`text-xs font-semibold ${theme.muted}`}>
+                  {productos.filter((p) => p.loteId === selectedLote.id).length} referencias registradas
                 </span>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead
-                    className={`uppercase border-b border-zinc-800/80 ${textMuted}`}
-                  >
+                  <thead className={`uppercase border-b ${theme.divider} ${theme.muted}`}>
                     <tr>
-                      <th className="py-3 px-3">Artículo</th>
-                      <th className="py-3 px-3 text-right">Compra</th>
-                      <th className="py-3 px-3 text-right">Venta Obj.</th>
-                      <th className="py-3 px-3 text-center">Comp. / Vend.</th>
-                      <th className="py-3 px-3 text-center">Disponible</th>
-                      <th className="py-3 px-3 text-right">Ingresado Hoy</th>
-                      <th className="py-3 px-3 text-right">Beneficio Hoy</th>
-                      <th className="py-3 px-3 text-right">Acciones</th>
+                      <th className="py-3.5 px-4">Artículo</th>
+                      <th className="py-3.5 px-3 text-right">Compra</th>
+                      <th className="py-3.5 px-3 text-right">Venta Obj.</th>
+                      <th className="py-3.5 px-3 text-center">Comp. / Vend.</th>
+                      <th className="py-3.5 px-3 text-center">Disponible</th>
+                      <th className="py-3.5 px-3 text-right">Ingresado Hoy</th>
+                      <th className="py-3.5 px-3 text-right">Margen Hoy</th>
+                      <th className="py-3.5 px-4 text-right">Acciones</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-800/50">
+                  <tbody className={`divide-y ${darkMode ? 'divide-white/[0.05]' : 'divide-slate-200'}`}>
                     {productos
                       .filter(
                         (p) =>
                           p.loteId === selectedLote.id &&
-                          p.nombre
-                            .toLowerCase()
-                            .includes(searchQuery.toLowerCase())
+                          (p.nombre || '').toLowerCase().includes(searchQuery.toLowerCase())
                       )
                       .map((prod) => {
-                        const disp =
-                          (Number(prod.unidadesCompradas) || 0) -
-                          (Number(prod.unidadesVendidas) || 0);
+                        const disp = Math.max(
+                          0,
+                          safeNum(prod.unidadesCompradas) - safeNum(prod.unidadesVendidas)
+                        );
                         const benReal =
-                          (Number(prod.ingresadoReal) || 0) -
-                          (Number(prod.precioCompra) || 0) *
-                            (Number(prod.unidadesVendidas) || 0);
+                          safeNum(prod.ingresadoReal) -
+                          safeNum(prod.precioCompra) * safeNum(prod.unidadesVendidas);
 
                         return (
-                          <tr
-                            key={prod.id}
-                            className="hover:bg-[#00b6bd]/5 transition"
-                          >
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-2.5">
+                          <tr key={prod.id} className="hover:bg-[#00b6bd]/[0.05] transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3">
                                 {prod.foto ? (
-                                  <img
-                                    src={prod.foto}
-                                    alt={prod.nombre}
-                                    className="w-10 h-10 rounded-lg object-cover border border-zinc-700 shrink-0"
-                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewPhoto({ url: prod.foto, name: prod.nombre })
+                                    }
+                                    className="w-10 h-10 rounded-xl overflow-hidden border border-white/10 shrink-0 hover:scale-105 transition cursor-pointer"
+                                  >
+                                    <img
+                                      src={prod.foto}
+                                      alt={prod.nombre}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  </button>
                                 ) : (
-                                  <div className="w-10 h-10 rounded-lg bg-zinc-800 flex items-center justify-center text-[10px] text-zinc-500 shrink-0">
-                                    Sin foto
+                                  <div
+                                    className={`w-10 h-10 rounded-xl border flex items-center justify-center text-[10px] shrink-0 ${theme.subtle} ${theme.muted}`}
+                                  >
+                                    Foto
                                   </div>
                                 )}
-                                <span className="font-semibold text-sm">
-                                  {prod.nombre}
-                                </span>
+                                <span className="font-bold text-sm">{prod.nombre}</span>
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td className="py-3 px-3 text-right tabular-nums">
                               {fmt(prod.precioCompra)}
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td className="py-3 px-3 text-right tabular-nums font-medium">
                               {fmt(prod.precioVentaObjetivo)}
                             </td>
-                            <td className="py-2.5 px-3 text-center">
-                              {prod.unidadesCompradas} /{' '}
-                              {prod.unidadesVendidas || 0}
+                            <td className="py-3 px-3 text-center tabular-nums">
+                              {safeNum(prod.unidadesCompradas)} / {safeNum(prod.unidadesVendidas)}
                             </td>
-                            <td className="py-2.5 px-3 text-center">
+                            <td className="py-3 px-3 text-center">
                               <span
-                                className={`px-2 py-0.5 rounded-full font-bold ${
+                                className={`px-2.5 py-0.5 rounded-full font-extrabold tabular-nums ${
                                   disp > 0
                                     ? 'bg-[#00b6bd]/15 text-[#00b6bd]'
-                                    : 'bg-red-500/15 text-red-400'
+                                    : 'bg-rose-500/15 text-rose-400'
                                 }`}
                               >
                                 {disp}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-semibold">
-                              {fmt(prod.ingresadoReal || 0)}
+                            <td className="py-3 px-3 text-right font-bold tabular-nums text-[#00b6bd]">
+                              {fmt(prod.ingresadoReal)}
                             </td>
                             <td
-                              className={`py-2.5 px-3 text-right font-bold ${
-                                benReal > 0 ? 'text-emerald-400' : textMuted
+                              className={`py-3 px-3 text-right font-extrabold tabular-nums ${
+                                benReal > 0
+                                  ? 'text-emerald-400'
+                                  : benReal < 0
+                                  ? 'text-rose-400'
+                                  : theme.muted
                               }`}
                             >
+                              {benReal > 0 ? '+' : ''}
                               {fmt(benReal)}
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td className="py-3 px-4 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   disabled={disp <= 0}
                                   onClick={() => abrirModalVenta(prod)}
-                                  className={`px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer ${
+                                  className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition cursor-pointer ${
                                     disp > 0
-                                      ? 'bg-[#00b6bd] hover:bg-[#00a0a6] text-black'
-                                      : 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
+                                      ? 'bg-[#00b6bd] hover:bg-[#00a0a6] text-[#07090d] shadow-sm'
+                                      : 'bg-zinc-800/60 text-zinc-500 cursor-not-allowed'
                                   }`}
                                 >
-                                  Vender
+                                  {disp > 0 ? 'Vender' : 'Agotado'}
                                 </button>
                                 <button
                                   onClick={() => setEditProdModal(prod)}
-                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+                                  className={`p-1.5 rounded-lg ${theme.muted} hover:text-current cursor-pointer`}
                                   title="Editar"
                                 >
                                   <Edit3 size={14} />
                                 </button>
                                 <button
-                                  onClick={() => borrarProducto(prod)}
-                                  className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400"
+                                  onClick={() => solicitarBorrarProducto(prod)}
+                                  className={`p-1.5 rounded-lg ${theme.muted} hover:text-rose-400 cursor-pointer`}
                                   title="Borrar"
                                 >
                                   <Trash2 size={14} />
@@ -1259,33 +1905,36 @@ export default function App() {
               </div>
             </div>
 
-            {/* Últimas Ventas de este Lote (con opción a deshacer) */}
+            {/* Historial de Ventas Cerradas en este Lote */}
             {ventas.filter((v) => v.loteId === selectedLote.id).length > 0 && (
-              <div className={`p-4 rounded-2xl border ${bgCard}`}>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#00b6bd] mb-3">
-                  Historial de Ventas de este Lote
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
+                  Ventas Registradas en este Lote
                 </h3>
-                <div className="space-y-2 max-h-52 overflow-y-auto">
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                   {ventas
                     .filter((v) => v.loteId === selectedLote.id)
                     .map((v) => (
                       <div
                         key={v.id}
-                        className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${bgInput}`}
+                        className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${theme.subtle}`}
                       >
-                        <div>
-                          <span className="font-bold">{v.productoNombre}</span>
-                          <span className={`ml-2 ${textMuted}`}>
-                            ({v.cuentaNombre} · {v.fechaHora})
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm">{v.productoNombre}</span>
+                          <span className={`px-2 py-0.5 rounded-md border ${theme.divider} ${theme.muted}`}>
+                            {v.cuentaNombre}
+                          </span>
+                          <span className={theme.muted}>
+                            · {v.fechaHora} ({v.admin || 'Socio'})
                           </span>
                         </div>
                         <div className="flex items-center gap-3">
-                          <span className="font-bold text-[#00b6bd]">
-                            Vendido: {fmt(v.precioVentaReal)}
+                          <span className="font-extrabold text-sm text-[#00b6bd] tabular-nums">
+                            {fmt(v.precioVentaReal)}
                           </span>
                           <button
-                            onClick={() => deshacerVenta(v)}
-                            className="text-red-400 hover:underline text-[11px] cursor-pointer"
+                            onClick={() => solicitarDeshacerVenta(v)}
+                            className="text-rose-400 hover:underline font-bold text-[11px] cursor-pointer"
                           >
                             Anular
                           </button>
@@ -1298,105 +1947,123 @@ export default function App() {
           </div>
         )}
 
-        {/* =========================================================
-            PESTAÑA 2: DASHBOARD GLOBAL Y GRÁFICAS VISUALES
-           ========================================================= */}
+        {/* ==================================================================
+            PESTAÑA 2: GRÁFICAS Y CAJA GLOBAL (PACK COMPLETO DE VISUALIZACIÓN)
+           ================================================================== */}
         {activeTab === 'dashboard' && (
-          <div className="space-y-6">
-            {/* KPIs Globales Acumulados */}
+          <div key="dashboard-tab" className="space-y-6 vc-animate-in">
+            {/* 4 KPIs Futuristas */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className={`p-4 rounded-2xl border ${bgCard}`}>
-                <span className={`text-xs ${textMuted}`}>
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-xs font-semibold ${theme.muted}`}>
                   Inversión Total Acumulada
                 </span>
-                <p className="text-xl font-extrabold mt-1">
+                <p className="text-2xl font-extrabold mt-1 tabular-nums">
                   {fmt(globalMetrics.inversionTotal)}
                 </p>
-                <span className={`text-[11px] ${textMuted}`}>
+                <span className={`text-[11px] ${theme.muted}`}>
                   Prendas + Destacados + Envíos
                 </span>
               </div>
-              <div className={`p-4 rounded-2xl border ${bgCard}`}>
-                <span className={`text-xs ${textMuted}`}>
+
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-xs font-semibold ${theme.muted}`}>
                   Caja Real Ingresada
                 </span>
-                <p className="text-xl font-extrabold mt-1 text-[#00b6bd]">
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-[#00b6bd]">
                   {fmt(globalMetrics.cajaRealHoy)}
                 </p>
-                <span className={`text-[11px] ${textMuted}`}>
-                  {globalMetrics.udsVendidas} prendas vendidas
+                <span className={`text-[11px] ${theme.muted}`}>
+                  {globalMetrics.udsVendidas} de {globalMetrics.udsCompradas} uds vendidas
                 </span>
               </div>
-              <div className={`p-4 rounded-2xl border ${bgCard}`}>
-                <span className={`text-xs ${textMuted}`}>
+
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-xs font-semibold ${theme.muted}`}>
                   Limpio al Bolsillo Total
                 </span>
-                <p className="text-xl font-extrabold mt-1 text-emerald-400">
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
                   {fmt(globalMetrics.limpioBolsilloHoy)}
                 </p>
-                <span className={`text-[11px] ${textMuted}`}>
-                  Tras cubrir fondo de reinversión
+                <span className={`text-[11px] ${theme.muted}`}>
+                  Esperado al 100%: {fmt(globalMetrics.beneficioNetoEsperado)}
                 </span>
               </div>
-              <div className={`p-4 rounded-2xl border ${bgCard}`}>
-                <span className={`text-xs ${textMuted}`}>
-                  50% Esteban / 50% Miguel
+
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-xs font-semibold ${theme.muted}`}>
+                  50% Esteban · 50% Miguel
                 </span>
-                <p className="text-xl font-extrabold mt-1 text-emerald-400">
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
                   {fmt(globalMetrics.limpioBolsilloHoy / 2)}
                 </p>
-                <span className={`text-[11px] ${textMuted}`}>
-                  Neto limpio por socio hoy
+                <span className={`text-[11px] ${theme.muted}`}>
+                  Beneficio libre por socio hoy
                 </span>
               </div>
             </div>
 
-            {/* Barra Global Break-Even */}
-            <div className={`p-5 rounded-2xl border ${bgCard}`}>
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#00b6bd]">
-                  Recuperación Global de Inversión (Break-Even)
-                </span>
-                <span className="text-xs font-bold">
-                  {fmt(globalMetrics.cajaRealHoy)} /{' '}
-                  {fmt(globalMetrics.inversionTotal)} (
-                  {globalMetrics.porcentajeRecuperacion.toFixed(1)}%)
+            {/* Barra Global Animada de Recuperación Break-Even */}
+            <div className={`p-6 rounded-2xl border ${theme.card} space-y-3`}>
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                    <TrendingUp size={15} /> Punto de Equilibrio Global (Break-Even)
+                  </span>
+                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                    Progreso de caja real frente a toda la inversión acumulada de los lotes
+                  </p>
+                </div>
+                <span className="text-sm font-extrabold tabular-nums">
+                  {fmt(globalMetrics.cajaRealHoy)} / {fmt(globalMetrics.inversionTotal)} (
+                  <span className="text-[#00b6bd]">
+                    {globalMetrics.porcentajeRecuperacion.toFixed(1)}%
+                  </span>
+                  )
                 </span>
               </div>
-              <div className="w-full h-3 rounded-full bg-zinc-800 overflow-hidden">
+
+              <div className="w-full h-3.5 rounded-full bg-zinc-800/80 overflow-hidden p-0.5">
                 <div
-                  className="h-full bg-[#00b6bd] transition-all"
+                  className="h-full rounded-full bg-gradient-to-r from-[#00b6bd] to-emerald-400 transition-all duration-700 ease-out"
                   style={{ width: `${globalMetrics.porcentajeRecuperacion}%` }}
                 />
               </div>
             </div>
 
-            {/* Gráficas Evolución y Top Productos */}
+            {/* Gráficas: Evolución Temporal + Top Productos */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div className={`p-5 rounded-2xl border ${bgCard}`}>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#00b6bd] mb-4">
-                  Evolución de Ingresos y Beneficio
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-4">
+                  Evolución de Ingresos y Margen
                 </h3>
                 <div className="h-64">
                   {chartEvolucion.length === 0 ? (
-                    <div
-                      className={`h-full flex items-center justify-center text-xs ${textMuted}`}
-                    >
-                      Registra vuestra primera venta para ver la gráfica
-                      temporal.
+                    <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
+                      Registra vuestra primera venta para activar la curva de ingresos.
                     </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart data={chartEvolucion}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+                        <defs>
+                          <linearGradient id="gradCyan" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#00b6bd" stopOpacity={0.38} />
+                            <stop offset="95%" stopColor="#00b6bd" stopOpacity={0} />
+                          </linearGradient>
+                          <linearGradient id="gradEmerald" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
                         <XAxis dataKey="fecha" stroke="#71717a" fontSize={11} />
                         <YAxis stroke="#71717a" fontSize={11} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: '#13161b',
-                            borderColor: '#27272a',
-                            borderRadius: '10px',
-                            fontSize: '12px',
+                            backgroundColor: theme.chartTooltipBg,
+                            borderColor: theme.chartTooltipBorder,
+                            borderRadius: '12px',
+                            fontSize: '12px'
                           }}
                         />
                         <Area
@@ -1404,16 +2071,16 @@ export default function App() {
                           dataKey="ingresos"
                           name="Ingresos (€)"
                           stroke="#00b6bd"
-                          fill="#00b6bd"
-                          fillOpacity={0.2}
+                          strokeWidth={2.5}
+                          fill="url(#gradCyan)"
                         />
                         <Area
                           type="monotone"
                           dataKey="beneficio"
-                          name="Beneficio (€)"
+                          name="Margen (€)"
                           stroke="#10b981"
-                          fill="#10b981"
-                          fillOpacity={0.2}
+                          strokeWidth={2.5}
+                          fill="url(#gradEmerald)"
                         />
                       </AreaChart>
                     </ResponsiveContainer>
@@ -1421,33 +2088,27 @@ export default function App() {
                 </div>
               </div>
 
-              <div className={`p-5 rounded-2xl border ${bgCard}`}>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#00b6bd] mb-4">
-                  Ranking Productos TOP
+              <div className={`p-5 rounded-2xl border ${theme.card}`}>
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-4">
+                  Ranking de Artículos TOP
                 </h3>
                 <div className="h-64">
                   {chartTopProductos.length === 0 ? (
-                    <div
-                      className={`h-full flex items-center justify-center text-xs ${textMuted}`}
-                    >
-                      Aún no hay productos vendidos.
+                    <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
+                      Todavía no hay ventas por modelo para mostrar el ranking.
                     </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={chartTopProductos}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                        <XAxis
-                          dataKey="nombre"
-                          stroke="#71717a"
-                          fontSize={11}
-                        />
+                        <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
+                        <XAxis dataKey="nombre" stroke="#71717a" fontSize={11} />
                         <YAxis stroke="#71717a" fontSize={11} />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: '#13161b',
-                            borderColor: '#27272a',
-                            borderRadius: '10px',
-                            fontSize: '12px',
+                            backgroundColor: theme.chartTooltipBg,
+                            borderColor: theme.chartTooltipBorder,
+                            borderRadius: '12px',
+                            fontSize: '12px'
                           }}
                         />
                         <Bar
@@ -1468,130 +2129,174 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {/* Gráfica 3: Carga de Facturación DAC7 por Multicuenta */}
+            <div className={`p-5 rounded-2xl border ${theme.card}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                    Carga Fiscal DAC7 por Multicuenta Activa
+                  </h3>
+                  <p className={`text-xs ${theme.muted}`}>
+                    Comparativa de facturación acumulada frente al tope anual de 2.000 € / 30 ventas
+                  </p>
+                </div>
+              </div>
+
+              <div className="h-56">
+                {chartDAC7.length === 0 ? (
+                  <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
+                    Añade cuentas en la pestaña Multicuentas para visualizar su carga DAC7.
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartDAC7}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
+                      <XAxis dataKey="cuenta" stroke="#71717a" fontSize={11} />
+                      <YAxis stroke="#71717a" fontSize={11} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: theme.chartTooltipBg,
+                          borderColor: theme.chartTooltipBorder,
+                          borderRadius: '12px',
+                          fontSize: '12px'
+                        }}
+                        formatter={(val, _name, item) => [
+                          `${fmt(val)} (${item.payload.ventas} ventas)`,
+                          'Acumulado'
+                        ]}
+                      />
+                      <Bar dataKey="facturado" radius={[8, 8, 0, 0]}>
+                        {chartDAC7.map((entry, index) => (
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={
+                              entry.nivel === 'red'
+                                ? '#f43f5e'
+                                : entry.nivel === 'amber'
+                                ? '#f59e0b'
+                                : entry.nivel === 'pro'
+                                ? '#00b6bd'
+                                : '#10b981'
+                            }
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
-        {/* =========================================================
-            PESTAÑA 3: MULTICUENTAS Y SEMÁFORO DAC7
-           ========================================================= */}
+        {/* ==================================================================
+            PESTAÑA 3: MULTICUENTAS VINTED Y SEMÁFORO DAC7
+           ================================================================== */}
         {activeTab === 'cuentas' && (
-          <div className="space-y-5">
+          <div key="cuentas-tab" className="space-y-5 vc-animate-in">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold">
-                  Control de Multicuentas y DAC7
+                <h2 className="text-lg font-extrabold tracking-tight">
+                  Control de Multicuentas y Semáforo DAC7
                 </h2>
-                <p className={`text-xs ${textMuted}`}>
-                  Aviso automático en cuentas Particulares al acercarse a 30
-                  ventas o 2.000 € anuales.
+                <p className={`text-xs ${theme.muted}`}>
+                  Credenciales rápidas en 1 clic, tarjetas SIM y vigilancia automática del límite de 30 ventas / 2.000 €.
                 </p>
               </div>
               <button
                 onClick={() => {
                   setEditingCuentaId(null);
+                  setCuentaForm({
+                    dispositivo: '',
+                    correo: '',
+                    usuarioVinted: '',
+                    passVinted: '',
+                    pinSim: '',
+                    pukSim: '',
+                    telefono: '',
+                    iban: '',
+                    tipo: 'Particular',
+                    estado: 'Abierta',
+                    responsable: authenticatedAdmin
+                  });
                   setShowCuentaForm(!showCuentaForm);
                 }}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#00b6bd] text-black font-bold text-xs cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.3)]"
               >
-                <Plus size={16} /> Nueva Cuenta
+                <Plus size={16} strokeWidth={2.5} /> Nueva Multicuenta
               </button>
             </div>
 
             {showCuentaForm && (
               <form
                 onSubmit={guardarCuenta}
-                className={`p-5 rounded-2xl border ${bgCard} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3`}
+                className={`p-5 rounded-2xl border ${theme.card} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 vc-animate-in`}
               >
                 <input
-                  placeholder="Dispositivo (Ej: Nothing Phone 1)"
+                  placeholder="Dispositivo (Ej: iPhone / Xiaomi)"
                   required
                   value={cuentaForm.dispositivo}
-                  onChange={(e) =>
-                    setCuentaForm({
-                      ...cuentaForm,
-                      dispositivo: e.target.value,
-                    })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, dispositivo: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 />
                 <input
-                  placeholder="Usuario Vinted"
+                  placeholder="Usuario Vinted (sin @)"
                   value={cuentaForm.usuarioVinted}
-                  onChange={(e) =>
-                    setCuentaForm({
-                      ...cuentaForm,
-                      usuarioVinted: e.target.value,
-                    })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, usuarioVinted: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 />
                 <input
                   placeholder="Contraseña Vinted"
                   value={cuentaForm.passVinted}
-                  onChange={(e) =>
-                    setCuentaForm({ ...cuentaForm, passVinted: e.target.value })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, passVinted: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 />
                 <input
                   placeholder="Correo electrónico"
                   value={cuentaForm.correo}
-                  onChange={(e) =>
-                    setCuentaForm({ ...cuentaForm, correo: e.target.value })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, correo: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 />
                 <input
                   placeholder="Teléfono SIM"
                   value={cuentaForm.telefono}
-                  onChange={(e) =>
-                    setCuentaForm({ ...cuentaForm, telefono: e.target.value })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, telefono: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 />
                 <div className="flex gap-2">
                   <input
                     placeholder="PIN SIM"
                     value={cuentaForm.pinSim}
-                    onChange={(e) =>
-                      setCuentaForm({ ...cuentaForm, pinSim: e.target.value })
-                    }
-                    className={`w-1/2 px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                    onChange={(e) => setCuentaForm({ ...cuentaForm, pinSim: e.target.value })}
+                    className={`w-1/2 px-3 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                   />
                   <input
                     placeholder="PUK SIM"
                     value={cuentaForm.pukSim}
-                    onChange={(e) =>
-                      setCuentaForm({ ...cuentaForm, pukSim: e.target.value })
-                    }
-                    className={`w-1/2 px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                    onChange={(e) => setCuentaForm({ ...cuentaForm, pukSim: e.target.value })}
+                    className={`w-1/2 px-3 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                   />
                 </div>
                 <input
-                  placeholder="IBAN / Cuenta Bancaria"
+                  placeholder="IBAN Bancario"
                   value={cuentaForm.iban}
-                  onChange={(e) =>
-                    setCuentaForm({ ...cuentaForm, iban: e.target.value })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, iban: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs font-mono outline-none ${theme.input}`}
                 />
                 <div className="flex gap-2">
                   <select
                     value={cuentaForm.tipo}
-                    onChange={(e) =>
-                      setCuentaForm({ ...cuentaForm, tipo: e.target.value })
-                    }
-                    className={`w-1/2 px-2 py-2 rounded-xl border text-xs ${bgInput}`}
+                    onChange={(e) => setCuentaForm({ ...cuentaForm, tipo: e.target.value })}
+                    className={`w-1/2 px-2.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                   >
                     <option value="Particular">Particular (DAC7)</option>
                     <option value="Pro">Vinted Pro</option>
                   </select>
                   <select
                     value={cuentaForm.estado}
-                    onChange={(e) =>
-                      setCuentaForm({ ...cuentaForm, estado: e.target.value })
-                    }
-                    className={`w-1/2 px-2 py-2 rounded-xl border text-xs ${bgInput}`}
+                    onChange={(e) => setCuentaForm({ ...cuentaForm, estado: e.target.value })}
+                    className={`w-1/2 px-2.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                   >
                     <option value="Abierta">Abierta</option>
                     <option value="En revisión">En revisión</option>
@@ -1601,13 +2306,8 @@ export default function App() {
                 </div>
                 <select
                   value={cuentaForm.responsable}
-                  onChange={(e) =>
-                    setCuentaForm({
-                      ...cuentaForm,
-                      responsable: e.target.value,
-                    })
-                  }
-                  className={`px-3 py-2 rounded-xl border text-xs ${bgInput}`}
+                  onChange={(e) => setCuentaForm({ ...cuentaForm, responsable: e.target.value })}
+                  className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 >
                   <option value="Esteban">Responsable: Esteban</option>
                   <option value="Miguel">Responsable: Miguel</option>
@@ -1616,234 +2316,404 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowCuentaForm(false)}
-                    className={`px-4 py-2 rounded-xl border text-xs ${bgInput}`}
+                    className={`px-4 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${theme.subtle}`}
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2 rounded-xl bg-[#00b6bd] text-black font-bold text-xs cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl bg-[#00b6bd] text-[#07090d] font-extrabold text-xs cursor-pointer"
                   >
-                    Guardar Cuenta
+                    {editingCuentaId ? 'Guardar Cambios' : 'Registrar Cuenta'}
                   </button>
                 </div>
               </form>
             )}
 
-            <div className={`rounded-2xl border ${bgCard} overflow-x-auto`}>
+            {cuentasConDAC7.length > 0 && (
+              <div className="relative max-w-sm">
+                <Search
+                  size={14}
+                  className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${theme.muted}`}
+                />
+                <input
+                  type="text"
+                  placeholder="Buscar cuenta, dispositivo o socio..."
+                  value={cuentaSearch}
+                  onChange={(e) => setCuentaSearch(e.target.value)}
+                  className={`w-full pl-9 pr-3.5 py-2 rounded-xl border text-xs outline-none ${theme.input}`}
+                />
+              </div>
+            )}
+
+            <div className={`rounded-2xl border ${theme.card} overflow-x-auto`}>
               <table className="w-full text-left text-xs">
-                <thead
-                  className={`uppercase border-b border-zinc-800/80 ${textMuted}`}
-                >
+                <thead className={`uppercase border-b ${theme.divider} ${theme.muted}`}>
                   <tr>
-                    <th className="py-3 px-3">Dispositivo / Usuario</th>
-                    <th className="py-3 px-3">Acceso Vinted</th>
-                    <th className="py-3 px-3">SIM (Tel / PIN / PUK)</th>
-                    <th className="py-3 px-3">IBAN</th>
-                    <th className="py-3 px-3">Semáforo DAC7</th>
-                    <th className="py-3 px-3">Estado / Socio</th>
-                    <th className="py-3 px-3 text-right">Acciones</th>
+                    <th className="py-3.5 px-4">Dispositivo / Perfil</th>
+                    <th className="py-3.5 px-3">Correo y Clave Vinted</th>
+                    <th className="py-3.5 px-3">SIM (Tel / PIN / PUK)</th>
+                    <th className="py-3.5 px-3">IBAN</th>
+                    <th className="py-3.5 px-3 min-w-[170px]">Semáforo DAC7</th>
+                    <th className="py-3.5 px-3">Estado / Socio</th>
+                    <th className="py-3.5 px-4 text-right">Acciones</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800/50">
-                  {cuentas.map((c) => {
-                    const ventasCuenta = ventas.filter(
-                      (v) => v.cuentaId === c.id
-                    );
-                    const numVentas = ventasCuenta.length;
-                    const eurosCuenta = ventasCuenta.reduce(
-                      (acc, v) => acc + (Number(v.precioVentaReal) || 0),
-                      0
-                    );
-                    const ratioDAC7 =
-                      c.tipo === 'Pro'
-                        ? 0
-                        : Math.max(
-                            (numVentas / 30) * 100,
-                            (eurosCuenta / 2000) * 100
-                          );
+                <tbody className={`divide-y ${darkMode ? 'divide-white/[0.05]' : 'divide-slate-200'}`}>
+                  {cuentasConDAC7
+                    .filter((c) => {
+                      const q = cuentaSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (c.dispositivo || '').toLowerCase().includes(q) ||
+                        (c.usuarioVinted || '').toLowerCase().includes(q) ||
+                        (c.correo || '').toLowerCase().includes(q) ||
+                        (c.responsable || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((c) => {
+                      const colorDAC7 =
+                        c.nivel === 'red'
+                          ? 'bg-rose-500'
+                          : c.nivel === 'amber'
+                          ? 'bg-amber-400'
+                          : 'bg-emerald-400';
 
-                    const colorDAC7 =
-                      ratioDAC7 >= 85
-                        ? 'bg-red-500'
-                        : ratioDAC7 >= 65
-                        ? 'bg-amber-400'
-                        : 'bg-emerald-400';
+                      return (
+                        <tr key={c.id} className="hover:bg-[#00b6bd]/[0.05] transition-colors">
+                          <td className="py-3.5 px-4">
+                            <p className="font-extrabold text-sm">{c.dispositivo}</p>
+                            <p className={theme.muted}>
+                              @{c.usuarioVinted || 'sin_usuario'} ·{' '}
+                              <span className="font-semibold text-[#00b6bd]">{c.tipo}</span>
+                            </p>
+                          </td>
 
-                    return (
-                      <tr key={c.id} className="hover:bg-[#00b6bd]/5">
-                        <td className="py-3 px-3">
-                          <p className="font-bold text-sm">{c.dispositivo}</p>
-                          <p className={textMuted}>
-                            @{c.usuarioVinted || 'sin_usuario'} · {c.tipo}
-                          </p>
-                        </td>
-                        <td className="py-3 px-3">
-                          <p className="truncate max-w-[170px]">{c.correo}</p>
-                          <div className="flex items-center gap-1.5 mt-1">
-                            <span className="font-mono">
-                              {visiblePasswords[c.id]
-                                ? c.passVinted || '—'
-                                : '••••••••'}
-                            </span>
-                            <button
-                              onClick={() =>
-                                setVisiblePasswords({
-                                  ...visiblePasswords,
-                                  [c.id]: !visiblePasswords[c.id],
-                                })
-                              }
-                              className={textMuted}
-                            >
-                              {visiblePasswords[c.id] ? (
-                                <EyeOff size={13} />
-                              ) : (
-                                <Eye size={13} />
+                          <td className="py-3.5 px-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate max-w-[165px]">{c.correo || '—'}</span>
+                              {c.correo && (
+                                <button
+                                  onClick={() => copiarTexto(`mail-${c.id}`, c.correo, 'Correo')}
+                                  className={`${theme.muted} hover:text-[#00b6bd] cursor-pointer`}
+                                  title="Copiar correo"
+                                >
+                                  {copiedKey === `mail-${c.id}` ? (
+                                    <Check size={12} className="text-emerald-400" />
+                                  ) : (
+                                    <Copy size={12} />
+                                  )}
+                                </button>
                               )}
-                            </button>
-                            <button
-                              onClick={() => copiarTexto(c.id, c.passVinted)}
-                              className={textMuted}
-                              title="Copiar contraseña"
-                            >
-                              {copiedKey === c.id ? (
-                                <Check size={13} className="text-emerald-400" />
-                              ) : (
-                                <Copy size={13} />
-                              )}
-                            </button>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <p>{c.telefono || '—'}</p>
-                          <p className={textMuted}>
-                            PIN: {c.pinSim || '—'} | PUK: {c.pukSim || '—'}
-                          </p>
-                        </td>
-                        <td className="py-3 px-3 font-mono text-[11px]">
-                          {c.iban || '—'}
-                        </td>
-                        <td className="py-3 px-3 min-w-[150px]">
-                          {c.tipo === 'Pro' ? (
-                            <span className="px-2 py-0.5 rounded-full bg-[#00b6bd]/15 text-[#00b6bd] font-semibold">
-                              Vinted Pro ({numVentas} v. / {fmt(eurosCuenta)})
-                            </span>
-                          ) : (
-                            <div>
-                              <div className="flex justify-between text-[11px] mb-1">
-                                <span>{numVentas}/30 v.</span>
-                                <span>{fmt(eurosCuenta)} / 2k€</span>
-                              </div>
-                              <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
-                                <div
-                                  className={`h-full ${colorDAC7}`}
-                                  style={{
-                                    width: `${Math.min(100, ratioDAC7)}%`,
-                                  }}
-                                />
-                              </div>
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-semibold ${
-                              c.estado === 'Abierta'
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : c.estado === 'Bloqueada'
-                                ? 'bg-red-500/15 text-red-400'
-                                : 'bg-amber-500/15 text-amber-300'
-                            }`}
-                          >
-                            {c.estado}
-                          </span>
-                          <p className={`mt-1 ${textMuted}`}>{c.responsable}</p>
-                        </td>
-                        <td className="py-3 px-3 text-right">
-                          <div className="flex justify-end gap-1.5">
-                            <button
-                              onClick={() => {
-                                setEditingCuentaId(c.id);
-                                setCuentaForm(c);
-                                setShowCuentaForm(true);
-                              }}
-                              className="p-1.5 text-zinc-400 hover:text-white"
+
+                            <div className="flex items-center gap-1.5 mt-1">
+                              <span className="font-mono">
+                                {visiblePasswords[c.id] ? c.passVinted || '—' : '••••••••'}
+                              </span>
+                              {c.passVinted && (
+                                <>
+                                  <button
+                                    onClick={() =>
+                                      setVisiblePasswords({
+                                        ...visiblePasswords,
+                                        [c.id]: !visiblePasswords[c.id]
+                                      })
+                                    }
+                                    className={`${theme.muted} hover:text-current cursor-pointer`}
+                                  >
+                                    {visiblePasswords[c.id] ? (
+                                      <EyeOff size={13} />
+                                    ) : (
+                                      <Eye size={13} />
+                                    )}
+                                  </button>
+                                  <button
+                                    onClick={() =>
+                                      copiarTexto(`pass-${c.id}`, c.passVinted, 'Contraseña')
+                                    }
+                                    className={`${theme.muted} hover:text-[#00b6bd] cursor-pointer`}
+                                    title="Copiar contraseña"
+                                  >
+                                    {copiedKey === `pass-${c.id}` ? (
+                                      <Check size={13} className="text-emerald-400" />
+                                    ) : (
+                                      <Copy size={13} />
+                                    )}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="py-3.5 px-3">
+                            <p className="font-semibold">{c.telefono || '—'}</p>
+                            <p className={`font-mono text-[11px] ${theme.muted}`}>
+                              PIN: {c.pinSim || '—'} | PUK: {c.pukSim || '—'}
+                            </p>
+                          </td>
+
+                          <td className="py-3.5 px-3 font-mono text-[11px]">
+                            {c.iban ? (
+                              <button
+                                onClick={() => copiarTexto(`iban-${c.id}`, c.iban, 'IBAN')}
+                                className="inline-flex items-center gap-1.5 hover:text-[#00b6bd] cursor-pointer"
+                                title="Copiar IBAN"
+                              >
+                                <span>
+                                  {c.iban.length > 14
+                                    ? `${c.iban.slice(0, 6)}…${c.iban.slice(-4)}`
+                                    : c.iban}
+                                </span>
+                                <Copy size={12} className="text-[#00b6bd]" />
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+
+                          <td className="py-3.5 px-3">
+                            {c.tipo === 'Pro' ? (
+                              <span className="px-2.5 py-1 rounded-full bg-[#00b6bd]/15 text-[#00b6bd] font-bold">
+                                Vinted Pro ({c.numVentas} v. · {fmt(c.eurosCuenta)})
+                              </span>
+                            ) : (
+                              <div>
+                                <div className="flex justify-between text-[11px] font-bold mb-1 tabular-nums">
+                                  <span
+                                    className={
+                                      c.nivel === 'red'
+                                        ? 'text-rose-400'
+                                        : c.nivel === 'amber'
+                                        ? 'text-amber-400'
+                                        : 'text-emerald-400'
+                                    }
+                                  >
+                                    {c.numVentas}/30 v.
+                                  </span>
+                                  <span>{fmt(c.eurosCuenta)} / 2k€</span>
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                                  <div
+                                    className={`h-full transition-all duration-500 ${colorDAC7}`}
+                                    style={{ width: `${Math.min(100, c.ratioDAC7)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3.5 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-bold ${
+                                c.estado === 'Abierta'
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : c.estado === 'Bloqueada'
+                                  ? 'bg-rose-500/15 text-rose-400'
+                                  : 'bg-amber-500/15 text-amber-300'
+                              }`}
                             >
-                              <Edit3 size={14} />
-                            </button>
-                            <button
-                              onClick={async () => {
-                                if (window.confirm('¿Eliminar cuenta?')) {
-                                  await deleteDoc(doc(db, 'cuentas', c.id));
+                              {c.estado}
+                            </span>
+                            <p className={`mt-1 font-medium ${theme.muted}`}>{c.responsable}</p>
+                          </td>
+
+                          <td className="py-3.5 px-4 text-right">
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                onClick={() => {
+                                  setEditingCuentaId(c.id);
+                                  setCuentaForm({
+                                    dispositivo: c.dispositivo || '',
+                                    correo: c.correo || '',
+                                    usuarioVinted: c.usuarioVinted || '',
+                                    passVinted: c.passVinted || '',
+                                    pinSim: c.pinSim || '',
+                                    pukSim: c.pukSim || '',
+                                    telefono: c.telefono || '',
+                                    iban: c.iban || '',
+                                    tipo: c.tipo || 'Particular',
+                                    estado: c.estado || 'Abierta',
+                                    responsable: c.responsable || authenticatedAdmin
+                                  });
+                                  setShowCuentaForm(true);
+                                }}
+                                className={`p-1.5 rounded-lg ${theme.muted} hover:text-current cursor-pointer`}
+                              >
+                                <Edit3 size={14} />
+                              </button>
+                              <button
+                                onClick={() =>
+                                  setConfirmModal({
+                                    title: `¿Eliminar cuenta "${c.usuarioVinted || c.dispositivo}"?`,
+                                    message: 'Se eliminará esta ficha de multicuenta del listado.',
+                                    onConfirm: async () => {
+                                      await deleteDoc(doc(db, 'cuentas', c.id));
+                                      await registrarLog(
+                                        'Eliminar Cuenta',
+                                        `Borró cuenta ${c.usuarioVinted || c.dispositivo}`
+                                      );
+                                      showToast('Cuenta eliminada');
+                                    }
+                                  })
                                 }
-                              }}
-                              className="p-1.5 text-zinc-400 hover:text-red-400"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                                className={`p-1.5 rounded-lg ${theme.muted} hover:text-rose-400 cursor-pointer`}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>
           </div>
         )}
 
-        {/* =========================================================
-            PESTAÑA 4: PANEL ADMIN, EXPORTACIÓN EXCEL Y AUDITORÍA
-           ========================================================= */}
+        {/* ==================================================================
+            PESTAÑA 4: ADMIN, SEGURIDAD PERSONAL Y AUDITORÍA
+           ================================================================== */}
         {activeTab === 'admin' && (
-          <div className="space-y-6">
-            <div
-              className={`p-5 rounded-2xl border ${bgCard} flex flex-wrap items-center justify-between gap-4`}
-            >
-              <div>
-                <h2 className="font-bold text-base">
-                  Exportar Datos a Excel (.CSV)
-                </h2>
-                <p className={`text-xs mt-0.5 ${textMuted}`}>
-                  Descarga todo el stock, unidades vendidas e ingresos actuales
-                  listo para abrir en Excel.
-                </p>
-              </div>
-              <button
-                onClick={exportarExcelCSV}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00b6bd] text-black font-bold text-xs cursor-pointer"
+          <div key="admin-tab" className="space-y-6 vc-animate-in">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Bloque Seguridad Personal del Socio Activo */}
+              <form
+                onSubmit={handleUpdatePartnerPassword}
+                className={`p-6 rounded-2xl border ${theme.card} space-y-4`}
               >
-                <Download size={16} /> Descargar Excel (.CSV)
-              </button>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                      <KeyRound size={14} /> Seguridad de Acceso · {authenticatedAdmin}
+                    </span>
+                    <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                      Cambia tu contraseña personal cuando quieras (se sincroniza en todos tus dispositivos).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="relative">
+                    <input
+                      type={showNewPass ? 'text' : 'password'}
+                      placeholder="Nueva contraseña"
+                      value={newPersonalPass}
+                      onChange={(e) => setNewPersonalPass(e.target.value)}
+                      className={`w-full pl-3.5 pr-9 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPass(!showNewPass)}
+                      className={`absolute right-3 top-1/2 -translate-y-1/2 ${theme.muted} cursor-pointer`}
+                    >
+                      {showNewPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                  <input
+                    type={showNewPass ? 'text' : 'password'}
+                    placeholder="Confirmar contraseña"
+                    value={confirmPersonalPass}
+                    onChange={(e) => setConfirmPersonalPass(e.target.value)}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#07090d] font-extrabold text-xs cursor-pointer transition"
+                >
+                  Guardar Mi Nueva Contraseña
+                </button>
+              </form>
+
+              {/* Bloque Exportación Excel */}
+              <div className={`p-6 rounded-2xl border ${theme.card} flex flex-col justify-between gap-4`}>
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                    <Download size={14} /> Copia Contable en Excel (.CSV)
+                  </span>
+                  <p className={`text-xs mt-1 leading-relaxed ${theme.muted}`}>
+                    Descarga al instante todas las referencias de todos los lotes con stock disponible, ingresos reales y márgenes acumulados listo para Microsoft Excel.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <span className={`text-xs ${theme.muted}`}>
+                    Sesión activa verificada: <strong className="text-current">{authenticatedAdmin}</strong>
+                  </span>
+                  <button
+                    onClick={exportarExcelCSV}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.28)]"
+                  >
+                    <Download size={15} /> Descargar Excel (.CSV)
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div className={`p-5 rounded-2xl border ${bgCard}`}>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#00b6bd] mb-3">
-                Registro de Actividad (Miguel & Esteban)
-              </h3>
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {logs.length === 0 ? (
-                  <p className={`text-xs ${textMuted}`}>
-                    Sin movimientos registrados todavía.
+            {/* Registro de Auditoría en Vivo */}
+            <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card}`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                    <Activity size={14} /> Auditoría de Actividad en Tiempo Real
+                  </h3>
+                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                    Trazabilidad automática de accesos, ventas y cambios realizados por Esteban y Miguel
+                  </p>
+                </div>
+
+                <div className={`flex p-1 rounded-xl border ${theme.subtle}`}>
+                  {['ALL', 'Esteban', 'Miguel'].map((f) => (
+                    <button
+                      key={f}
+                      onClick={() => setLogPartnerFilter(f)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        logPartnerFilter === f
+                          ? 'bg-[#00b6bd] text-[#07090d]'
+                          : theme.muted
+                      }`}
+                    >
+                      {f === 'ALL' ? 'Todos' : f}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                {logs.filter((l) => logPartnerFilter === 'ALL' || l.admin === logPartnerFilter)
+                  .length === 0 ? (
+                  <p className={`text-xs py-6 text-center ${theme.muted}`}>
+                    Sin movimientos registrados para este filtro.
                   </p>
                 ) : (
-                  logs.map((l) => (
-                    <div
-                      key={l.id}
-                      className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${bgInput}`}
-                    >
-                      <div>
-                        <span className="px-2 py-0.5 rounded-md bg-[#00b6bd]/20 text-[#00b6bd] font-bold mr-2">
-                          {l.admin}
+                  logs
+                    .filter((l) => logPartnerFilter === 'ALL' || l.admin === logPartnerFilter)
+                    .map((l) => (
+                      <div
+                        key={l.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${theme.subtle}`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-extrabold ${
+                              l.admin === 'Esteban'
+                                ? 'bg-[#00b6bd]/20 text-[#00b6bd]'
+                                : 'bg-emerald-500/20 text-emerald-400'
+                            }`}
+                          >
+                            {l.admin}
+                          </span>
+                          <span className="font-bold">{l.accion}:</span>
+                          <span className={theme.muted}>{l.detalle}</span>
+                        </div>
+                        <span className={`text-[11px] tabular-nums ${theme.muted}`}>
+                          {l.fecha}
                         </span>
-                        <span className="font-semibold">{l.accion}:</span>{' '}
-                        <span className={textMuted}>{l.detalle}</span>
                       </div>
-                      <span className={`text-[11px] ${textMuted}`}>
-                        {l.fecha}
-                      </span>
-                    </div>
-                  ))
+                    ))
                 )}
               </div>
             </div>
@@ -1851,62 +2721,104 @@ export default function App() {
         )}
       </main>
 
-      {/* =========================================================
-          MODAL DE VENTA MANUAL (PRECIO REAL + CUENTA VINTED)
-         ========================================================= */}
+      {/* NAVEGACIÓN INFERIOR MÓVIL */}
+      <nav className={`md:hidden fixed bottom-0 inset-x-0 z-30 border-t grid grid-cols-4 py-2 ${theme.header}`}>
+        {navItems.map((t) => {
+          const Icon = t.icon;
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative cursor-pointer ${
+                active ? 'text-[#00b6bd]' : theme.muted
+              }`}
+            >
+              <Icon size={18} />
+              <span>{t.id === 'dashboard' ? 'Caja' : t.id === 'admin' ? 'Admin' : t.label.split(' ')[0]}</span>
+              {t.alert && (
+                <span className="w-2 h-2 rounded-full bg-amber-400 absolute top-0.5 right-6" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* ====================================================================
+          MODALES INTERACTIVOS (VENTA MANUAL, EDICIÓN, ZOOM FOTO, CONFIRMACIÓN)
+         ==================================================================== */}
+
+      {/* MODAL 1: REGISTRAR VENTA REAL */}
       {ventaModalProd && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={confirmarVenta}
-            className={`w-full max-w-md p-6 rounded-2xl border ${bgCard} space-y-4`}
+            className={`w-full max-w-md p-6 rounded-3xl border space-y-4 vc-animate-in ${theme.card}`}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Registrar Venta Real</h3>
+              <h3 className="font-extrabold text-base">Registrar Venta Real</h3>
               <button
                 type="button"
                 onClick={() => setVentaModalProd(null)}
-                className={textMuted}
+                className={`${theme.muted} hover:text-current cursor-pointer`}
               >
                 <X size={18} />
               </button>
             </div>
-            <p className={`text-xs ${textMuted}`}>
-              Artículo:{' '}
-              <strong className="text-zinc-100">{ventaModalProd.nombre}</strong>{' '}
-              (Coste: {fmt(ventaModalProd.precioCompra)})
-            </p>
+
+            <div className={`p-3 rounded-2xl border flex items-center gap-3 ${theme.subtle}`}>
+              {ventaModalProd.foto && (
+                <img
+                  src={ventaModalProd.foto}
+                  alt={ventaModalProd.nombre}
+                  className="w-11 h-11 rounded-xl object-cover shrink-0"
+                />
+              )}
+              <div>
+                <p className="font-bold text-sm">{ventaModalProd.nombre}</p>
+                <p className={`text-xs ${theme.muted}`}>
+                  Coste ud: {fmt(ventaModalProd.precioCompra)} · Objetivo:{' '}
+                  {fmt(ventaModalProd.precioVentaObjetivo)}
+                </p>
+              </div>
+            </div>
 
             <div>
-              <label className={`block text-xs mb-1 ${textMuted}`}>
-                Precio final por el que se vendió (€)
+              <label className={`block text-xs font-semibold mb-1.5 ${theme.muted}`}>
+                Precio final cerrado en Vinted (€)
               </label>
               <input
                 type="number"
                 step="0.01"
+                min="0"
                 required
                 autoFocus
                 value={precioVentaReal}
                 onChange={(e) => setPrecioVentaReal(e.target.value)}
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-base font-bold ${bgInput}`}
+                className={`w-full px-4 py-3 rounded-xl border text-lg font-extrabold text-[#00b6bd] tabular-nums outline-none ${theme.input}`}
               />
             </div>
 
             <div>
-              <label className={`block text-xs mb-1 ${textMuted}`}>
-                Cuenta de Vinted desde la que se vendió
+              <label className={`block text-xs font-semibold mb-1.5 ${theme.muted}`}>
+                Cuenta de Vinted utilizada
               </label>
               <select
                 value={cuentaVentaId}
                 onChange={(e) => setCuentaVentaId(e.target.value)}
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm ${bgInput}`}
+                className={`w-full px-3.5 py-3 rounded-xl border text-xs font-semibold outline-none ${theme.input}`}
               >
                 <option value="">-- Sin cuenta asignada --</option>
-                {cuentas.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.dispositivo} (@{c.usuarioVinted || 'sin_user'}) -{' '}
-                    {c.responsable}
-                  </option>
-                ))}
+                {cuentasConDAC7
+                  .filter((c) => c.estado !== 'Sin crear')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.dispositivo} (@{c.usuarioVinted || 'sin_user'}) ·{' '}
+                      {c.tipo === 'Particular'
+                        ? `${c.numVentas}/30 ventas (${fmt(c.eurosCuenta)})`
+                        : 'Vinted Pro'}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -1914,13 +2826,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setVentaModalProd(null)}
-                className={`px-4 py-2 rounded-xl border text-xs font-semibold ${bgInput}`}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${theme.subtle}`}
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-[#00b6bd] text-black font-bold text-xs cursor-pointer"
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer"
               >
                 Confirmar Venta
               </button>
@@ -1929,28 +2841,28 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL EDITAR PRODUCTO */}
+      {/* MODAL 2: EDITAR PRODUCTO */}
       {editProdModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={guardarEdicionProducto}
-            className={`w-full max-w-md p-6 rounded-2xl border ${bgCard} space-y-3`}
+            className={`w-full max-w-md p-6 rounded-3xl border space-y-3.5 vc-animate-in ${theme.card}`}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base">Editar Producto</h3>
+              <h3 className="font-extrabold text-base">Editar Artículo</h3>
               <button
                 type="button"
                 onClick={() => setEditProdModal(null)}
-                className={textMuted}
+                className={`${theme.muted} cursor-pointer`}
               >
                 <X size={18} />
               </button>
             </div>
 
             <label
-              className={`flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${bgInput}`}
+              className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${theme.subtle} hover:border-[#00b6bd]`}
             >
-              <Upload size={14} /> Cambiar Foto
+              <Upload size={14} className="text-[#00b6bd]" /> Cambiar Foto
               <input
                 type="file"
                 accept="image/*"
@@ -1960,58 +2872,43 @@ export default function App() {
             </label>
 
             <div>
-              <label className={`block text-xs mb-1 ${textMuted}`}>
-                Nombre
-              </label>
+              <label className={`block text-xs mb-1 ${theme.muted}`}>Nombre</label>
               <input
                 type="text"
                 required
                 value={editProdModal.nombre}
-                onChange={(e) =>
-                  setEditProdModal({ ...editProdModal, nombre: e.target.value })
-                }
-                className={`w-full px-3 py-2 rounded-xl border text-sm ${bgInput}`}
+                onChange={(e) => setEditProdModal({ ...editProdModal, nombre: e.target.value })}
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
-                <label className={`block text-xs mb-1 ${textMuted}`}>
-                  Uds Compradas
-                </label>
+                <label className={`block text-xs mb-1 ${theme.muted}`}>Uds Compradas</label>
                 <input
                   type="number"
+                  min="1"
                   value={editProdModal.unidadesCompradas}
                   onChange={(e) =>
-                    setEditProdModal({
-                      ...editProdModal,
-                      unidadesCompradas: e.target.value,
-                    })
+                    setEditProdModal({ ...editProdModal, unidadesCompradas: e.target.value })
                   }
-                  className={`w-full px-3 py-2 rounded-xl border text-sm ${bgInput}`}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
                 />
               </div>
               <div>
-                <label className={`block text-xs mb-1 ${textMuted}`}>
-                  Compra (€)
-                </label>
+                <label className={`block text-xs mb-1 ${theme.muted}`}>Compra (€)</label>
                 <input
                   type="number"
                   step="0.01"
                   value={editProdModal.precioCompra}
                   onChange={(e) =>
-                    setEditProdModal({
-                      ...editProdModal,
-                      precioCompra: e.target.value,
-                    })
+                    setEditProdModal({ ...editProdModal, precioCompra: e.target.value })
                   }
-                  className={`w-full px-3 py-2 rounded-xl border text-sm ${bgInput}`}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
                 />
               </div>
               <div>
-                <label className={`block text-xs mb-1 ${textMuted}`}>
-                  Venta Obj. (€)
-                </label>
+                <label className={`block text-xs mb-1 ${theme.muted}`}>Venta Obj. (€)</label>
                 <input
                   type="number"
                   step="0.01"
@@ -2019,10 +2916,10 @@ export default function App() {
                   onChange={(e) =>
                     setEditProdModal({
                       ...editProdModal,
-                      precioVentaObjetivo: e.target.value,
+                      precioVentaObjetivo: e.target.value
                     })
                   }
-                  className={`w-full px-3 py-2 rounded-xl border text-sm ${bgInput}`}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
                 />
               </div>
             </div>
@@ -2031,18 +2928,74 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setEditProdModal(null)}
-                className={`px-4 py-2 rounded-xl border text-xs ${bgInput}`}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${theme.subtle}`}
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-[#00b6bd] text-black font-bold text-xs cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#00b6bd] text-[#07090d] font-extrabold text-xs cursor-pointer"
               >
                 Guardar Cambios
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL 3: VISTA AMPLIADA DE FOTO */}
+      {previewPhoto && (
+        <div
+          onClick={() => setPreviewPhoto(null)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`max-w-sm w-full rounded-3xl border p-4 space-y-3 vc-animate-in ${theme.card}`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sm truncate pr-3">{previewPhoto.name}</span>
+              <button
+                onClick={() => setPreviewPhoto(null)}
+                className={`${theme.muted} cursor-pointer`}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <img
+              src={previewPhoto.url}
+              alt={previewPhoto.name}
+              className="w-full max-h-[65vh] object-contain rounded-2xl"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: CONFIRMACIÓN ELEGANTE (SIN ALERTAS DE NAVEGADOR) */}
+      {confirmModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-3xl border p-6 space-y-4 vc-animate-in ${theme.card}`}>
+            <h3 className="font-extrabold text-base">{confirmModal.title}</h3>
+            <p className={`text-xs leading-relaxed ${theme.muted}`}>{confirmModal.message}</p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                onClick={() => setConfirmModal(null)}
+                className={`px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer ${theme.subtle}`}
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={async () => {
+                  const fn = confirmModal.onConfirm;
+                  setConfirmModal(null);
+                  if (fn) await fn();
+                }}
+                className="px-5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
