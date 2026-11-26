@@ -39,7 +39,8 @@ import {
   UserCheck,
   KeyRound,
   Activity,
-  TrendingUp
+  TrendingUp,
+  Filter
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -71,7 +72,7 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-// Credenciales iniciales por defecto para los dos socios (sincronizadas y editables desde Admin)
+// Credenciales iniciales por defecto para los dos socios (editables desde Admin y Seguridad)
 const DEFAULT_PARTNER_CREDENTIALS = {
   esteban: {
     username: 'esteban',
@@ -86,7 +87,7 @@ const DEFAULT_PARTNER_CREDENTIALS = {
 };
 
 // ============================================================================
-// 2. UTILIDADES DE FORMATO, COMPRESIÓN DE IMAGEN Y EXPORTACIÓN CSV
+// 2. UTILIDADES DE FORMATO, FECHA Y COMPRESIÓN DE IMAGEN
 // ============================================================================
 const fmt = (num) => {
   const n = Number(num);
@@ -103,9 +104,23 @@ const safeNum = (val) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const formatDateShort = (ms, fallbackStr) => {
+  if (fallbackStr) return fallbackStr;
+  if (!ms) return 'Reciente';
+  try {
+    return new Date(ms).toLocaleDateString('es-ES', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+  } catch {
+    return 'Reciente';
+  }
+};
+
 /**
- * Comprime cualquier foto subida desde móvil o PC a JPEG optimizado
- * para guardarla al instante en Firestore sin retardos de carga.
+ * Comprime cualquier foto subida desde móvil o PC a JPEG ligero Base64
+ * para almacenarla directamente en Firestore de forma instantánea.
  */
 const compressImage = (file) =>
   new Promise((resolve, reject) => {
@@ -140,6 +155,53 @@ const compressImage = (file) =>
     reader.readAsDataURL(file);
   });
 
+// Insignia visual diferenciada por socio (Miguel = Cian/Azul, Esteban = Esmeralda/Verde)
+const PartnerBadge = ({ partner, prefix = 'Creado por', compact = false }) => {
+  const normalized = partner === 'Miguel' ? 'Miguel' : partner === 'Esteban' ? 'Esteban' : null;
+
+  if (!normalized) {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-zinc-500/15 text-zinc-400 border border-zinc-500/25">
+        Sin asignar
+      </span>
+    );
+  }
+
+  const isMiguel = normalized === 'Miguel';
+  const colorClasses = isMiguel
+    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30'
+    : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30';
+  const avatarBg = isMiguel ? 'bg-cyan-400 text-[#061014]' : 'bg-emerald-400 text-[#06140e]';
+
+  if (compact) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${colorClasses}`}
+      >
+        <span className={`w-3.5 h-3.5 rounded text-[9px] font-black flex items-center justify-center ${avatarBg}`}>
+          {normalized[0]}
+        </span>
+        <span>
+          {prefix} {normalized}
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${colorClasses}`}
+    >
+      <span className={`w-4 h-4 rounded-full text-[10px] font-black flex items-center justify-center ${avatarBg}`}>
+        {normalized[0]}
+      </span>
+      <span>
+        {prefix ? `${prefix} ${normalized}` : normalized}
+      </span>
+    </span>
+  );
+};
+
 // ============================================================================
 // 3. COMPONENTE PRINCIPAL DE LA APLICACIÓN
 // ============================================================================
@@ -160,11 +222,12 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [loginShake, setLoginShake] = useState(false);
 
-  // --- Navegación Principal ---
+  // --- Navegación Principal y Filtro de Autoría de Lotes ---
   const [activeTab, setActiveTab] = useState('lotes'); // 'lotes' | 'dashboard' | 'cuentas' | 'admin'
   const [selectedLoteId, setSelectedLoteId] = useState(null);
+  const [loteCreatorFilter, setLoteCreatorFilter] = useState('ALL'); // 'ALL' | 'Miguel' | 'Esteban'
 
-  // --- Datos Sincronizados en Tiempo Real (Colecciones Raíz Exactas) ---
+  // --- Datos Sincronizados en Tiempo Real ---
   const [lotes, setLotes] = useState([]);
   const [productos, setProductos] = useState([]);
   const [ventas, setVentas] = useState([]);
@@ -191,7 +254,7 @@ export default function App() {
   const [cuentaVentaId, setCuentaVentaId] = useState('');
   const [editProdModal, setEditProdModal] = useState(null);
   const [previewPhoto, setPreviewPhoto] = useState(null);
-  const [confirmModal, setConfirmModal] = useState(null); // { title, message, onConfirm }
+  const [confirmModal, setConfirmModal] = useState(null);
 
   // --- Estados de Multicuentas ---
   const [showCuentaForm, setShowCuentaForm] = useState(false);
@@ -219,17 +282,17 @@ export default function App() {
   const [confirmPersonalPass, setConfirmPersonalPass] = useState('');
   const [showNewPass, setShowNewPass] = useState(false);
 
-  // --- Sistema de Notificaciones Flotantes (Toast Minimalista) ---
+  // --- Notificaciones Flotantes (Toast Minimalista) ---
   const [toast, setToast] = useState(null);
   const showToast = (msg, type = 'success') => {
     const id = Date.now();
     setToast({ id, msg, type });
     setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 2800);
+    }, 2900);
   };
 
-  // Recuperar sesión guardada en el dispositivo si el socio marcó "Recordar"
+  // Recuperar sesión persistente del dispositivo
   useEffect(() => {
     try {
       const savedSession = window.sessionStorage?.getItem('vc_partner_session');
@@ -239,7 +302,7 @@ export default function App() {
         setAuthenticatedAdmin(active);
       }
     } catch {
-      // Ignorar restricciones de navegador privado
+      // Ignorar si almacenamiento restringido
     }
   }, []);
 
@@ -270,9 +333,9 @@ export default function App() {
       setFbError(`Revisa las Reglas de Firestore Database (${err?.code || 'permisos'}).`);
     };
 
-    // Escuchar credenciales personalizadas de los socios (con fallback inmediato a las iniciales)
-    const unsubSeguridad = onSnapshot(
-      doc(db, 'seguridad', 'credenciales'),
+    // Documento centralizado de contraseñas personalizadas en config/security
+    const unsubConfigSecurity = onSnapshot(
+      doc(db, 'config', 'security'),
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
@@ -288,9 +351,7 @@ export default function App() {
           });
         }
       },
-      () => {
-        // Si aún no existe documento, usa las claves por defecto sin bloquear nada
-      }
+      () => {}
     );
 
     const unsubLotes = onSnapshot(
@@ -345,7 +406,7 @@ export default function App() {
     );
 
     return () => {
-      unsubSeguridad();
+      unsubConfigSecurity();
       unsubLotes();
       unsubProds();
       unsubVentas();
@@ -354,20 +415,18 @@ export default function App() {
     };
   }, [fbUser]);
 
-  // Lote actualmente abierto
+  // Lote actualmente seleccionado
   const selectedLote = useMemo(
     () => lotes.find((l) => l.id === selectedLoteId) || null,
     [lotes, selectedLoteId]
   );
 
-  // Si un lote abierto es eliminado por el otro socio, regresar suavemente
   useEffect(() => {
     if (selectedLoteId && lotes.length > 0 && !lotes.some((l) => l.id === selectedLoteId)) {
       setSelectedLoteId(null);
     }
   }, [lotes, selectedLoteId]);
 
-  // Sincronizar inputs de gastos generales al cambiar de lote
   useEffect(() => {
     if (selectedLote) {
       setGastoDestacadosInput(String(selectedLote.gastoDestacados ?? 0));
@@ -432,7 +491,7 @@ export default function App() {
         window.localStorage?.removeItem('vc_partner_remember');
       }
     } catch {
-      // Ignorar si almacenamiento restringido
+      // Ignorar
     }
 
     setLoginPassword('');
@@ -441,7 +500,7 @@ export default function App() {
       `Acceso verificado en el portal por ${partnerName}`,
       partnerName
     );
-    showToast(`Bienvenido de nuevo, ${partnerName}`);
+    showToast(`Sesión iniciada como ${partnerName}`);
   };
 
   const handlePartnerLogout = async () => {
@@ -471,7 +530,7 @@ export default function App() {
       return;
     }
 
-    const key = authenticatedAdmin.toLowerCase(); // 'esteban' | 'miguel'
+    const key = authenticatedAdmin.toLowerCase();
     const updatedPayload = {
       ...partnerCreds,
       [key]: {
@@ -481,7 +540,7 @@ export default function App() {
     };
 
     try {
-      await setDoc(doc(db, 'seguridad', 'credenciales'), updatedPayload, { merge: true });
+      await setDoc(doc(db, 'config', 'security'), updatedPayload, { merge: true });
       setNewPersonalPass('');
       setConfirmPersonalPass('');
       await registrarLog(
@@ -495,25 +554,53 @@ export default function App() {
   };
 
   // ==========================================================================
-  // OPERACIONES DE NEGOCIO: LOTES, PRODUCTOS, VENTAS Y MULTICUENTAS
+  // OPERACIONES DE NEGOCIO: LOTES (CON AUTORÍA), PRODUCTOS, VENTAS Y CUENTAS
   // ==========================================================================
   const crearLote = async (e) => {
     e.preventDefault();
     if (!nuevoLoteNombre.trim()) return;
+    const now = Date.now();
+    const fechaLegible = new Date(now).toLocaleDateString('es-ES', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+
     try {
       const nombreLimpio = nuevoLoteNombre.trim();
       const docRef = await addDoc(collection(db, 'lotes'), {
         nombre: nombreLimpio,
+        creadoPor: authenticatedAdmin, // 'Miguel' o 'Esteban'
+        fechaCreacion: fechaLegible,
         gastoDestacados: 0,
         gastoEnvio: 0,
-        createdAt: Date.now()
+        createdAt: now
       });
-      await registrarLog('Crear Lote', `Creó el espacio "${nombreLimpio}"`);
+      await registrarLog(
+        'Crear Lote',
+        `Creó el lote "${nombreLimpio}" (Creado por ${authenticatedAdmin})`
+      );
       setNuevoLoteNombre('');
       setSelectedLoteId(docRef.id);
-      showToast(`Espacio "${nombreLimpio}" creado`);
+      showToast(`Lote "${nombreLimpio}" creado por ${authenticatedAdmin}`);
     } catch {
       showToast('No se pudo crear el lote', 'error');
+    }
+  };
+
+  const cambiarCreadorLote = async (nuevoSocio) => {
+    if (!selectedLote || !nuevoSocio) return;
+    try {
+      await updateDoc(doc(db, 'lotes', selectedLote.id), {
+        creadoPor: nuevoSocio
+      });
+      await registrarLog(
+        'Autoría Lote',
+        `Asignó el lote "${selectedLote.nombre}" como creado por ${nuevoSocio}`
+      );
+      showToast(`Lote asignado a ${nuevoSocio}`);
+    } catch {
+      showToast('No se pudo cambiar el creador del lote', 'error');
     }
   };
 
@@ -538,12 +625,13 @@ export default function App() {
     }
   };
 
-  const solicitarEliminarLote = (lote) => {
+  // Eliminación limpia en cascada (Lote + Productos del lote + Ventas del lote)
+  const eliminarLote = (lote) => {
     const prodsDelLote = productos.filter((p) => p.loteId === lote.id);
     const ventasDelLote = ventas.filter((v) => v.loteId === lote.id);
     setConfirmModal({
       title: `¿Eliminar "${lote.nombre}"?`,
-      message: `Se borrará este espacio junto con sus ${prodsDelLote.length} modelo(s) y ${ventasDelLote.length} venta(s) asociadas. Esta acción no se puede deshacer.`,
+      message: `Se borrará este lote junto con sus ${prodsDelLote.length} artículo(s) y sus ${ventasDelLote.length} venta(s) registradas para no dejar importes fantasma en la Caja Real.`,
       onConfirm: async () => {
         try {
           for (const v of ventasDelLote) {
@@ -554,8 +642,8 @@ export default function App() {
           }
           await deleteDoc(doc(db, 'lotes', lote.id));
           if (selectedLoteId === lote.id) setSelectedLoteId(null);
-          await registrarLog('Borrar Lote', `Eliminó el lote "${lote.nombre}"`);
-          showToast('Lote eliminado correctamente');
+          await registrarLog('Borrar Lote', `Eliminó el lote "${lote.nombre}" y sus registros`);
+          showToast('Lote, artículos y ventas asociadas eliminados');
         } catch {
           showToast('Error al eliminar el lote', 'error');
         }
@@ -597,6 +685,7 @@ export default function App() {
         precioCompra: pCompra,
         precioVentaObjetivo: pVenta,
         ingresadoReal: 0,
+        creadoPor: authenticatedAdmin, // Registra quién subió la prenda
         createdAt: Date.now()
       });
 
@@ -612,7 +701,7 @@ export default function App() {
         precioCompra: '',
         precioVenta: ''
       });
-      showToast(`"${nombreLimpio}" añadido al stock`);
+      showToast(`"${nombreLimpio}" añadido por ${authenticatedAdmin}`);
     } catch {
       showToast('Error al añadir el artículo', 'error');
     }
@@ -645,12 +734,20 @@ export default function App() {
     }
   };
 
+  // Al borrar un producto también limpia sus ventas asociadas para mantener cuadrada la caja
   const solicitarBorrarProducto = (prod) => {
+    const ventasDelProd = ventas.filter((v) => v.productoId === prod.id);
     setConfirmModal({
       title: `¿Borrar "${prod.nombre}"?`,
-      message: `Se quitará este artículo del inventario de este lote.`,
+      message:
+        ventasDelProd.length > 0
+          ? `Se eliminará el artículo y sus ${ventasDelProd.length} venta(s) asociadas para mantener cuadrada la caja.`
+          : `Se quitará este artículo del inventario de este lote.`,
       onConfirm: async () => {
         try {
+          for (const v of ventasDelProd) {
+            await deleteDoc(doc(db, 'ventas', v.id));
+          }
           await deleteDoc(doc(db, 'productos', prod.id));
           await registrarLog('Borrar Producto', `Borró "${prod.nombre}"`);
           showToast('Artículo eliminado');
@@ -698,6 +795,7 @@ export default function App() {
         cuentaId: cuentaUsada ? cuentaUsada.id : '',
         cuentaNombre: etiquetaCuenta,
         admin: authenticatedAdmin,
+        creadoPor: authenticatedAdmin,
         fecha: new Date().toISOString().split('T')[0],
         fechaHora: new Date().toLocaleString('es-ES'),
         fechaMs: Date.now()
@@ -709,7 +807,7 @@ export default function App() {
       );
 
       setVentaModalProd(null);
-      showToast(`Venta cerrada: ${fmt(precioFinal)}`);
+      showToast(`Venta cerrada por ${authenticatedAdmin}: ${fmt(precioFinal)}`);
     } catch {
       showToast('Error registrando la venta', 'error');
     }
@@ -806,16 +904,61 @@ export default function App() {
   };
 
   // ==========================================================================
-  // MOTOR DE CÁLCULO FINANCIERO EXACTO 50/50 Y ESTADÍSTICAS DAC7
+  // FILTRADO ANTI-HUÉRFANOS + MOTOR DE CÁLCULO FINANCIERO CONJUNTO 50/50
   // ==========================================================================
+  const validLoteIds = useMemo(() => new Set(lotes.map((l) => l.id)), [lotes]);
+
+  // Solo contabilizamos productos y ventas pertenecientes a lotes activos reales
+  const activeProductos = useMemo(
+    () => productos.filter((p) => validLoteIds.has(p.loteId)),
+    [productos, validLoteIds]
+  );
+
+  const activeVentas = useMemo(
+    () => ventas.filter((v) => validLoteIds.has(v.loteId)),
+    [ventas, validLoteIds]
+  );
+
+  // Detectar registros huérfanos antiguos (de pruebas borradas anteriormente) para limpieza 1-clic
+  const orphanVentas = useMemo(
+    () => (syncReady ? ventas.filter((v) => !validLoteIds.has(v.loteId)) : []),
+    [ventas, validLoteIds, syncReady]
+  );
+  const orphanProductos = useMemo(
+    () => (syncReady ? productos.filter((p) => !validLoteIds.has(p.loteId)) : []),
+    [productos, validLoteIds, syncReady]
+  );
+
+  const limpiarRegistrosHuerfanos = async () => {
+    const totalVentasHuerfanas = orphanVentas.length;
+    const totalProdsHuerfanos = orphanProductos.length;
+    if (totalVentasHuerfanas === 0 && totalProdsHuerfanos === 0) return;
+
+    try {
+      for (const v of orphanVentas) {
+        await deleteDoc(doc(db, 'ventas', v.id));
+      }
+      for (const p of orphanProductos) {
+        await deleteDoc(doc(db, 'productos', p.id));
+      }
+      await registrarLog(
+        'Limpieza Base Datos',
+        `Eliminó ${totalVentasHuerfanas} venta(s) y ${totalProdsHuerfanos} producto(s) antiguos de lotes ya borrados`
+      );
+      showToast('Registros antiguos de lotes eliminados purgados de Firebase');
+    } catch {
+      showToast('Error al limpiar registros antiguos', 'error');
+    }
+  };
+
   const calcularMetricas = (loteTargetId = null) => {
     const lotesFiltrados = loteTargetId ? lotes.filter((l) => l.id === loteTargetId) : lotes;
     const prodsFiltrados = loteTargetId
-      ? productos.filter((p) => p.loteId === loteTargetId)
-      : productos;
+      ? activeProductos.filter((p) => p.loteId === loteTargetId)
+      : activeProductos;
     const ventasFiltradas = loteTargetId
-      ? ventas.filter((v) => v.loteId === loteTargetId)
-      : ventas;
+      ? activeVentas.filter((v) => v.loteId === loteTargetId)
+      : activeVentas;
 
     const costePrendas = prodsFiltrados.reduce(
       (acc, p) => acc + safeNum(p.precioCompra) * safeNum(p.unidadesCompradas),
@@ -838,7 +981,6 @@ export default function App() {
     );
     const stockDisponible = Math.max(0, udsCompradas - udsVendidas);
 
-    // Facturación esperada combinando lo ya ingresado + stock restante al precio objetivo
     const valorStockRestante = prodsFiltrados.reduce((acc, p) => {
       const disp = Math.max(0, safeNum(p.unidadesCompradas) - safeNum(p.unidadesVendidas));
       return acc + disp * safeNum(p.precioVentaObjetivo);
@@ -872,16 +1014,33 @@ export default function App() {
     };
   };
 
-  const globalMetrics = useMemo(() => calcularMetricas(null), [lotes, productos, ventas]);
+  const globalMetrics = useMemo(
+    () => calcularMetricas(null),
+    [lotes, activeProductos, activeVentas]
+  );
   const loteMetrics = useMemo(
     () => (selectedLoteId ? calcularMetricas(selectedLoteId) : null),
-    [selectedLoteId, lotes, productos, ventas]
+    [selectedLoteId, lotes, activeProductos, activeVentas]
   );
 
-  // Multicuentas enriquecidas con métricas DAC7
+  // Contadores y lista filtrada por creador de lote
+  const loteCreatorCounts = useMemo(() => {
+    return {
+      ALL: lotes.length,
+      Miguel: lotes.filter((l) => l.creadoPor === 'Miguel').length,
+      Esteban: lotes.filter((l) => l.creadoPor === 'Esteban').length
+    };
+  }, [lotes]);
+
+  const filteredLotes = useMemo(() => {
+    if (loteCreatorFilter === 'ALL') return lotes;
+    return lotes.filter((l) => l.creadoPor === loteCreatorFilter);
+  }, [lotes, loteCreatorFilter]);
+
+  // Multicuentas enriquecidas con métricas DAC7 (solo ventas activas válidas)
   const cuentasConDAC7 = useMemo(() => {
     return cuentas.map((c) => {
-      const ventasCuenta = ventas.filter((v) => v.cuentaId === c.id);
+      const ventasCuenta = activeVentas.filter((v) => v.cuentaId === c.id);
       const numVentas = ventasCuenta.length;
       const eurosCuenta = ventasCuenta.reduce((acc, v) => acc + safeNum(v.precioVentaReal), 0);
       const ratioDAC7 =
@@ -902,22 +1061,22 @@ export default function App() {
         nivel
       };
     });
-  }, [cuentas, ventas]);
+  }, [cuentas, activeVentas]);
 
-  // Gráficas para el Dashboard
+  // Gráficas del Dashboard (usando exclusivamente activeVentas y activeProductos)
   const chartEvolucion = useMemo(() => {
     const grouped = {};
-    [...ventas].reverse().forEach((v) => {
+    [...activeVentas].reverse().forEach((v) => {
       const dia = v.fecha || 'Hoy';
       if (!grouped[dia]) grouped[dia] = { fecha: dia, ingresos: 0, beneficio: 0 };
       grouped[dia].ingresos += safeNum(v.precioVentaReal);
       grouped[dia].beneficio += safeNum(v.beneficioBruto);
     });
     return Object.values(grouped);
-  }, [ventas]);
+  }, [activeVentas]);
 
   const chartTopProductos = useMemo(() => {
-    return [...productos]
+    return [...activeProductos]
       .map((p) => {
         const ben =
           safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
@@ -931,7 +1090,7 @@ export default function App() {
       .filter((p) => p.vendidas > 0)
       .sort((a, b) => b.ingresos - a.ingresos)
       .slice(0, 6);
-  }, [productos]);
+  }, [activeProductos]);
 
   const chartDAC7 = useMemo(() => {
     return cuentasConDAC7
@@ -944,11 +1103,13 @@ export default function App() {
       }));
   }, [cuentasConDAC7]);
 
-  // Exportar Reporte Completo a Excel (.CSV UTF-8 BOM)
+  // Exportar Reporte Completo a Excel (.CSV UTF-8 BOM con autoría de Lote y Producto)
   const exportarExcelCSV = () => {
     const headers = [
       'Lote',
+      'Lote Creado Por',
       'Producto',
+      'Añadido Por',
       'Uds Compradas',
       'Uds Vendidas',
       'Stock Disponible',
@@ -957,14 +1118,18 @@ export default function App() {
       'Ingresado Real (€)',
       'Margen Acumulado (€)'
     ];
-    const rows = productos.map((p) => {
-      const loteNom = lotes.find((l) => l.id === p.loteId)?.nombre || 'Sin lote';
+    const rows = activeProductos.map((p) => {
+      const loteObj = lotes.find((l) => l.id === p.loteId);
+      const loteNom = loteObj?.nombre || 'Sin lote';
+      const loteAutor = loteObj?.creadoPor || 'Conjunto';
       const disp = Math.max(0, safeNum(p.unidadesCompradas) - safeNum(p.unidadesVendidas));
       const ben =
         safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
       return [
         `"${loteNom.replace(/"/g, '""')}"`,
+        `"${loteAutor}"`,
         `"${(p.nombre || '').replace(/"/g, '""')}"`,
+        `"${p.creadoPor || 'Conjunto'}"`,
         safeNum(p.unidadesCompradas),
         safeNum(p.unidadesVendidas),
         disp,
@@ -1017,10 +1182,8 @@ export default function App() {
   };
 
   const hasDacAlert = cuentasConDAC7.some((c) => c.nivel === 'red' || c.nivel === 'amber');
+  const totalOrphansCount = orphanVentas.length + orphanProductos.length;
 
-  // ==========================================================================
-  // ESTILOS EMBEBIDOS PARA MICROANIMACIONES Y EFECTOS FUTURISTAS SIN LIBRERÍAS
-  // ==========================================================================
   const futuristicStyles = (
     <style>{`
       @keyframes vcFadeUp {
@@ -1065,11 +1228,9 @@ export default function App() {
       >
         {futuristicStyles}
 
-        {/* Luces ambientales cian y esmeralda */}
         <div className="pointer-events-none fixed -top-32 -left-24 w-96 h-96 rounded-full bg-[#00b6bd]/20 blur-[120px] vc-aura-slow" />
         <div className="pointer-events-none fixed -bottom-32 -right-24 w-96 h-96 rounded-full bg-emerald-500/15 blur-[130px] vc-aura-slow" />
 
-        {/* Botón superior derecho de tema */}
         <button
           onClick={() => setDarkMode(!darkMode)}
           className={`fixed top-5 right-5 p-2.5 rounded-xl border transition cursor-pointer ${theme.card}`}
@@ -1082,13 +1243,11 @@ export default function App() {
           )}
         </button>
 
-        {/* Tarjeta de Login Glassmorphic */}
         <div
           className={`w-full max-w-md rounded-3xl border p-7 sm:p-9 relative z-10 vc-animate-in ${
             loginShake ? 'vc-shake' : ''
           } ${theme.card}`}
         >
-          {/* Insignia Superior */}
           <div className="flex flex-col items-center text-center mb-7">
             <div className="relative mb-4">
               <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#07090d] font-black text-2xl shadow-[0_0_30px_rgba(0,182,189,0.45)]">
@@ -1100,22 +1259,22 @@ export default function App() {
             </div>
 
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest bg-[#00b6bd]/10 text-[#00b6bd] border border-[#00b6bd]/25 mb-2.5">
-              <ShieldCheck size={12} /> Acceso Privado Encriptado
+              <ShieldCheck size={12} /> Acceso Privado de Socios
             </div>
 
             <h1 className="text-2xl font-extrabold tracking-tight">
-              VINTED CONTROL <span className="text-[#00b6bd]">50·50</span>
+              VINTED CONTROL <span className="text-[#00b6bd]">// 50-50</span>
             </h1>
             <p className={`text-xs mt-1 ${theme.muted}`}>
-              Terminal financiera compartida · Esteban & Miguel
+              Base de datos conjunta en tiempo real · Miguel & Esteban
             </p>
           </div>
 
-          {/* Selección rápida de perfil de socio */}
+          {/* Selección rápida de socio */}
           <div className="grid grid-cols-2 gap-2.5 mb-5">
             {[
-              { id: 'esteban', label: 'Socio: Esteban' },
-              { id: 'miguel', label: 'Socio: Miguel' }
+              { id: 'miguel', label: 'Socio: Miguel', accent: 'cyan' },
+              { id: 'esteban', label: 'Socio: Esteban', accent: 'emerald' }
             ].map((p) => {
               const selected = loginUsername.trim().toLowerCase() === p.id;
               return (
@@ -1128,7 +1287,9 @@ export default function App() {
                   }}
                   className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
                     selected
-                      ? 'bg-[#00b6bd]/15 border-[#00b6bd] text-[#00b6bd] shadow-[0_0_15px_rgba(0,182,189,0.2)]'
+                      ? p.accent === 'cyan'
+                        ? 'bg-cyan-500/15 border-cyan-400 text-cyan-300 shadow-[0_0_15px_rgba(34,211,238,0.2)]'
+                        : 'bg-emerald-500/15 border-emerald-400 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
                       : `${theme.subtle} ${theme.muted} hover:text-current`
                   }`}
                 >
@@ -1139,7 +1300,6 @@ export default function App() {
             })}
           </div>
 
-          {/* Formulario de Credenciales */}
           <form onSubmit={handlePartnerLogin} className="space-y-4">
             <div>
               <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${theme.muted}`}>
@@ -1149,7 +1309,7 @@ export default function App() {
                 type="text"
                 required
                 autoComplete="username"
-                placeholder="esteban o miguel"
+                placeholder="miguel o esteban"
                 value={loginUsername}
                 onChange={(e) => {
                   setLoginUsername(e.target.value);
@@ -1194,7 +1354,7 @@ export default function App() {
                   onChange={(e) => setRememberDevice(e.target.checked)}
                   className="rounded accent-[#00b6bd] w-3.5 h-3.5"
                 />
-                Mantener sesión iniciada en este dispositivo
+                Recordar mi sesión en este dispositivo
               </span>
             </label>
 
@@ -1210,11 +1370,10 @@ export default function App() {
               className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-sm tracking-wide shadow-[0_0_25px_rgba(0,182,189,0.35)] transition-all cursor-pointer flex items-center justify-center gap-2"
             >
               <KeyRound size={16} />
-              Desbloquear Panel 50/50
+              Entrar al Panel 50/50
             </button>
           </form>
 
-          {/* Estado de Sincronización con Firebase */}
           <div className={`mt-6 pt-4 border-t ${theme.divider} flex items-center justify-between text-[11px] ${theme.muted}`}>
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -1232,20 +1391,21 @@ export default function App() {
   }
 
   // ==========================================================================
-  // PANEL PRINCIPAL DESBLOQUEADO (ESTEBAN / MIGUEL)
+  // PANEL PRINCIPAL DESBLOQUEADO (MIGUEL / ESTEBAN)
   // ==========================================================================
   const navItems = [
     { id: 'lotes', label: 'Lotes y Stock', icon: FolderKanban },
     { id: 'dashboard', label: 'Gráficas y Caja', icon: LayoutDashboard },
     { id: 'cuentas', label: 'Multicuentas', icon: Smartphone, alert: hasDacAlert },
-    { id: 'admin', label: 'Admin y Seguridad', icon: ShieldCheck }
+    { id: 'admin', label: 'Admin y Seguridad', icon: ShieldCheck, alert: totalOrphansCount > 0 }
   ];
+
+  const isMiguelLogged = authenticatedAdmin === 'Miguel';
 
   return (
     <div className={`min-h-screen relative pb-20 md:pb-10 transition-colors duration-300 ${theme.bg} vc-grid-bg`}>
       {futuristicStyles}
 
-      {/* Resplandor ambiental sutil de fondo */}
       {darkMode && (
         <div className="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-[680px] h-40 bg-[#00b6bd]/10 blur-[110px] z-0" />
       )}
@@ -1271,7 +1431,6 @@ export default function App() {
       {/* CABECERA SUPERIOR STICKY */}
       <header className={`sticky top-0 z-30 border-b ${theme.header}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          {/* Logo y Estado de Sincronización */}
           <button
             onClick={() => {
               setActiveTab('lotes');
@@ -1285,7 +1444,7 @@ export default function App() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-sm sm:text-base tracking-tight">
-                  VINTED CONTROL <span className="text-[#00b6bd]">// 50·50</span>
+                  VINTED CONTROL <span className="text-[#00b6bd]">// 50-50</span>
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -1323,13 +1482,23 @@ export default function App() {
             })}
           </nav>
 
-          {/* Insignia del Socio Autenticado + Tema + Bloquear Sesión */}
+          {/* Insignia del Socio Autenticado + Tema + Logout */}
           <div className="flex items-center gap-2">
             <div
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${theme.subtle}`}
-              title={`Sesión verificada como ${authenticatedAdmin}`}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                isMiguelLogged
+                  ? 'bg-cyan-500/10 border-cyan-400/30 text-cyan-300'
+                  : 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+              }`}
+              title={`Sesión activa como ${authenticatedAdmin}`}
             >
-              <span className="w-5 h-5 rounded-lg bg-[#00b6bd]/20 text-[#00b6bd] flex items-center justify-center font-black text-[11px]">
+              <span
+                className={`w-5 h-5 rounded-lg flex items-center justify-center font-black text-[11px] ${
+                  isMiguelLogged
+                    ? 'bg-cyan-400 text-[#061014]'
+                    : 'bg-emerald-400 text-[#06140e]'
+                }`}
+              >
                 {authenticatedAdmin[0]}
               </span>
               <span className="hidden sm:inline">{authenticatedAdmin}</span>
@@ -1379,15 +1548,15 @@ export default function App() {
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 relative z-10">
         {/* ==================================================================
-            PESTAÑA 1A: VISTA GENERAL DE ESPACIOS DE LOTES
+            PESTAÑA 1A: VISTA CONJUNTA DE LOTES CON AUTORÍA Y FILTROS
            ================================================================== */}
         {activeTab === 'lotes' && !selectedLote && (
           <div key="lotes-overview" className="space-y-6 vc-animate-in">
-            {/* Barra rápida superior de métricas globales */}
+            {/* Barra superior de resumen conjunto 50/50 */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
               <div className={`p-4 rounded-2xl border ${theme.card}`}>
                 <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
-                  Lotes Activos
+                  Lotes Conjuntos
                 </span>
                 <p className="text-2xl font-extrabold mt-1 tabular-nums">{lotes.length}</p>
                 <span className={`text-[11px] ${theme.muted}`}>
@@ -1402,7 +1571,7 @@ export default function App() {
                   {fmt(globalMetrics.inversionTotal)}
                 </p>
                 <span className={`text-[11px] ${theme.muted}`}>
-                  {fmt(globalMetrics.inversionTotal / 2)} por socio
+                  {fmt(globalMetrics.inversionTotal / 2)} por socio (50/50)
                 </span>
               </div>
               <div className={`p-4 rounded-2xl border ${theme.card}`}>
@@ -1413,7 +1582,7 @@ export default function App() {
                   {fmt(globalMetrics.cajaRealHoy)}
                 </p>
                 <span className={`text-[11px] ${theme.muted}`}>
-                  {globalMetrics.udsVendidas} ventas cerradas
+                  {globalMetrics.udsVendidas} ventas en lotes activos
                 </span>
               </div>
               <div className={`p-4 rounded-2xl border ${theme.card}`}>
@@ -1427,11 +1596,15 @@ export default function App() {
               </div>
             </div>
 
-            {/* Crear Nuevo Espacio de Lote */}
+            {/* Crear Nuevo Espacio de Lote (Etiquetado automáticamente con el socio conectado) */}
             <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card}`}>
-              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
-                <Sparkles size={14} /> Nuevo Espacio de Lote
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                  <Sparkles size={14} /> Crear Nuevo Espacio de Lote Conjunto
+                </div>
+                <PartnerBadge partner={authenticatedAdmin} prefix="Se registrará como creado por" />
               </div>
+
               <form onSubmit={crearLote} className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
@@ -1449,6 +1622,45 @@ export default function App() {
               </form>
             </div>
 
+            {/* Barra de Filtro por Creador del Lote */}
+            {lotes.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <Filter size={14} className="text-[#00b6bd]" />
+                  <span className={theme.muted}>Mostrar lotes:</span>
+                </div>
+                <div className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border ${theme.card}`}>
+                  {[
+                    { id: 'ALL', label: 'Todos los lotes', count: loteCreatorCounts.ALL },
+                    { id: 'Miguel', label: 'Creados por Miguel', count: loteCreatorCounts.Miguel },
+                    { id: 'Esteban', label: 'Creados por Esteban', count: loteCreatorCounts.Esteban }
+                  ].map((pill) => {
+                    const active = loteCreatorFilter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        onClick={() => setLoteCreatorFilter(pill.id)}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                          active
+                            ? 'bg-[#00b6bd] text-[#07090d] shadow-sm'
+                            : `${theme.muted} hover:text-current`
+                        }`}
+                      >
+                        <span>{pill.label}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
+                            active ? 'bg-black/20 text-[#07090d]' : theme.subtle
+                          }`}
+                        >
+                          {pill.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Cuadrícula de Lotes */}
             {lotes.length === 0 ? (
               <div className={`p-14 rounded-3xl border text-center ${theme.card}`}>
@@ -1457,12 +1669,24 @@ export default function App() {
                 </div>
                 <p className="font-bold text-base">Todavía no hay espacios de lote creados</p>
                 <p className={`text-xs mt-1 max-w-md mx-auto ${theme.muted}`}>
-                  Crea vuestro primer pedido arriba para añadir artículos, fotos, gasto general de destacados y controlar el reparto 50/50.
+                  Todos los lotes van a la cuenta común 50/50, e indicarán automáticamente en su tarjeta si los ha creado Miguel o Esteban.
                 </p>
+              </div>
+            ) : filteredLotes.length === 0 ? (
+              <div className={`p-10 rounded-3xl border text-center ${theme.card}`}>
+                <p className="font-bold text-sm">
+                  No hay lotes registrados bajo el filtro &ldquo;Creados por {loteCreatorFilter}&rdquo;
+                </p>
+                <button
+                  onClick={() => setLoteCreatorFilter('ALL')}
+                  className="mt-3 px-4 py-2 rounded-xl bg-[#00b6bd] text-[#07090d] text-xs font-extrabold cursor-pointer"
+                >
+                  Ver todos los lotes
+                </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {lotes.map((lote) => {
+                {filteredLotes.map((lote) => {
                   const m = calcularMetricas(lote.id);
                   return (
                     <div
@@ -1470,26 +1694,36 @@ export default function App() {
                       onClick={() => setSelectedLoteId(lote.id)}
                       className={`p-5 rounded-2xl border transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 group ${theme.cardInteractive}`}
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-2.5">
+                        {/* Etiqueta superior de quién creó el lote + fecha + borrar */}
+                        <div className="flex items-center justify-between gap-2">
+                          <PartnerBadge partner={lote.creadoPor} prefix="Creado por" />
+                          <div className="flex items-center gap-1.5">
+                            <span className={`text-[11px] ${theme.muted}`}>
+                              {formatDateShort(lote.createdAt, lote.fechaCreacion)}
+                            </span>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                eliminarLote(lote);
+                              }}
+                              className={`p-1.5 rounded-xl ${theme.subtle} ${theme.muted} hover:text-rose-400 hover:border-rose-500/40 transition cursor-pointer`}
+                              title="Eliminar lote"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+
                         <div>
                           <h3 className="font-extrabold text-base group-hover:text-[#00b6bd] transition-colors">
                             {lote.nombre}
                           </h3>
                           <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                            Stock: <strong className="text-current">{m.stockDisponible}</strong> disp. de{' '}
+                            Stock conjunto: <strong className="text-current">{m.stockDisponible}</strong> disp. de{' '}
                             {m.udsCompradas} uds
                           </p>
                         </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            solicitarEliminarLote(lote);
-                          }}
-                          className={`p-2 rounded-xl ${theme.subtle} ${theme.muted} hover:text-rose-400 hover:border-rose-500/40 transition cursor-pointer`}
-                          title="Eliminar lote"
-                        >
-                          <Trash2 size={14} />
-                        </button>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -1509,7 +1743,7 @@ export default function App() {
 
                       <div>
                         <div className="flex justify-between text-xs mb-1.5">
-                          <span className={theme.muted}>Break-Even del lote</span>
+                          <span className={theme.muted}>Break-Even 50/50</span>
                           <span className="font-bold tabular-nums text-[#00b6bd]">
                             {m.porcentajeRecuperacion.toFixed(0)}%
                           </span>
@@ -1534,22 +1768,47 @@ export default function App() {
            ================================================================== */}
         {activeTab === 'lotes' && selectedLote && loteMetrics && (
           <div key={`lote-${selectedLote.id}`} className="space-y-5 vc-animate-in">
-            {/* Barra de retorno + Selector rápido de lote */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={() => setSelectedLoteId(null)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${theme.card} hover:border-[#00b6bd]`}
-              >
-                <ArrowLeft size={15} /> Volver a Lotes
-              </button>
+            {/* Cabecera del lote con insignia de creador y selector para reasignar autoría */}
+            <div className={`p-4 rounded-2xl border ${theme.card} flex flex-wrap items-center justify-between gap-3`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  onClick={() => setSelectedLoteId(null)}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${theme.subtle} hover:border-[#00b6bd]`}
+                >
+                  <ArrowLeft size={15} /> Volver a Lotes
+                </button>
 
-              <div className="flex items-center gap-2.5">
-                <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#00b6bd]/15 text-[#00b6bd] border border-[#00b6bd]/30">
-                  {loteMetrics.stockDisponible} uds disponibles
-                </span>
-                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
-                  {selectedLote.nombre}
-                </h2>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                      {selectedLote.nombre}
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#00b6bd]/15 text-[#00b6bd] border border-[#00b6bd]/30">
+                      {loteMetrics.stockDisponible} disp.
+                    </span>
+                  </div>
+                  <p className={`text-[11px] mt-0.5 ${theme.muted}`}>
+                    Contabilidad conjunta 50/50 · Creado el{' '}
+                    {formatDateShort(selectedLote.createdAt, selectedLote.fechaCreacion)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Autoría visible + selector rápido por si quieren cambiar/asignar Miguel o Esteban */}
+              <div className="flex flex-wrap items-center gap-2">
+                <PartnerBadge partner={selectedLote.creadoPor} prefix="Lote creado por" />
+                <select
+                  value={selectedLote.creadoPor || ''}
+                  onChange={(e) => cambiarCreadorLote(e.target.value)}
+                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold outline-none cursor-pointer ${theme.input}`}
+                  title="Asignar o cambiar quién creó este lote"
+                >
+                  <option value="" disabled>
+                    Asignar socio...
+                  </option>
+                  <option value="Miguel">Autor: Miguel</option>
+                  <option value="Esteban">Autor: Esteban</option>
+                </select>
               </div>
             </div>
 
@@ -1580,13 +1839,13 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 2. Reparto Exacto 50/50 */}
+              {/* 2. Reparto Exacto 50/50 Conjunto */}
               <div className={`p-5 rounded-2xl border ${theme.card} space-y-2.5`}>
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                  Reparto 50 / 50 · Esteban & Miguel
+                  Reparto Conjunto 50 / 50
                 </span>
                 <div className="flex justify-between text-xs">
-                  <span className={theme.muted}>Fondo Reinversión (50% c/u):</span>
+                  <span className={theme.muted}>Guardar Reinversión (50% c/u):</span>
                   <span className="font-bold tabular-nums">
                     {fmt(loteMetrics.inversionTotal / 2)} c/u
                   </span>
@@ -1614,7 +1873,7 @@ export default function App() {
               <div className={`p-5 rounded-2xl border ${theme.card} space-y-3`}>
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                    <Sparkles size={14} /> Destacados y Envío del Lote
+                    <Sparkles size={14} /> Gasto General en Destacar y Envío
                   </span>
                   {gastosSavedBadge && (
                     <span className="text-[11px] font-bold text-emerald-400">Guardado ✓</span>
@@ -1653,12 +1912,12 @@ export default function App() {
                   onClick={guardarGastosLote}
                   className="w-full py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#07090d] font-extrabold text-xs transition cursor-pointer"
                 >
-                  Actualizar Gastos del Lote
+                  Guardar Gastos del Lote
                 </button>
               </div>
             </div>
 
-            {/* Formulario en Una Sola Barra para Añadir Producto */}
+            {/* Barra Rápida para Añadir Producto */}
             <form
               onSubmit={agregarProducto}
               className={`p-4 sm:p-5 rounded-2xl border ${theme.card} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end`}
@@ -1771,7 +2030,7 @@ export default function App() {
                   />
                 </div>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
-                  {productos.filter((p) => p.loteId === selectedLote.id).length} referencias registradas
+                  {activeProductos.filter((p) => p.loteId === selectedLote.id).length} modelos en stock
                 </span>
               </div>
 
@@ -1785,12 +2044,12 @@ export default function App() {
                       <th className="py-3.5 px-3 text-center">Comp. / Vend.</th>
                       <th className="py-3.5 px-3 text-center">Disponible</th>
                       <th className="py-3.5 px-3 text-right">Ingresado Hoy</th>
-                      <th className="py-3.5 px-3 text-right">Margen Hoy</th>
+                      <th className="py-3.5 px-3 text-right">Beneficio Hoy</th>
                       <th className="py-3.5 px-4 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${darkMode ? 'divide-white/[0.05]' : 'divide-slate-200'}`}>
-                    {productos
+                    {activeProductos
                       .filter(
                         (p) =>
                           p.loteId === selectedLote.id &&
@@ -1830,7 +2089,18 @@ export default function App() {
                                     Foto
                                   </div>
                                 )}
-                                <span className="font-bold text-sm">{prod.nombre}</span>
+                                <div>
+                                  <p className="font-bold text-sm leading-tight">{prod.nombre}</p>
+                                  {prod.creadoPor && (
+                                    <div className="mt-1">
+                                      <PartnerBadge
+                                        partner={prod.creadoPor}
+                                        prefix="+ por"
+                                        compact
+                                      />
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             </td>
                             <td className="py-3 px-3 text-right tabular-nums">
@@ -1906,13 +2176,13 @@ export default function App() {
             </div>
 
             {/* Historial de Ventas Cerradas en este Lote */}
-            {ventas.filter((v) => v.loteId === selectedLote.id).length > 0 && (
+            {activeVentas.filter((v) => v.loteId === selectedLote.id).length > 0 && (
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
-                  Ventas Registradas en este Lote
+                  Historial de Ventas de este Lote
                 </h3>
                 <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {ventas
+                  {activeVentas
                     .filter((v) => v.loteId === selectedLote.id)
                     .map((v) => (
                       <div
@@ -1924,9 +2194,12 @@ export default function App() {
                           <span className={`px-2 py-0.5 rounded-md border ${theme.divider} ${theme.muted}`}>
                             {v.cuentaNombre}
                           </span>
-                          <span className={theme.muted}>
-                            · {v.fechaHora} ({v.admin || 'Socio'})
-                          </span>
+                          <PartnerBadge
+                            partner={v.creadoPor || v.admin}
+                            prefix="Registrada por"
+                            compact
+                          />
+                          <span className={theme.muted}>· {v.fechaHora}</span>
                         </div>
                         <div className="flex items-center gap-3">
                           <span className="font-extrabold text-sm text-[#00b6bd] tabular-nums">
@@ -1948,11 +2221,10 @@ export default function App() {
         )}
 
         {/* ==================================================================
-            PESTAÑA 2: GRÁFICAS Y CAJA GLOBAL (PACK COMPLETO DE VISUALIZACIÓN)
+            PESTAÑA 2: GRÁFICAS Y CAJA GLOBAL (SIN VENTAS HUÉRFANAS)
            ================================================================== */}
         {activeTab === 'dashboard' && (
           <div key="dashboard-tab" className="space-y-6 vc-animate-in">
-            {/* 4 KPIs Futuristas */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
@@ -2011,7 +2283,7 @@ export default function App() {
                     <TrendingUp size={15} /> Punto de Equilibrio Global (Break-Even)
                   </span>
                   <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Progreso de caja real frente a toda la inversión acumulada de los lotes
+                    Progreso de caja real conjunta frente a toda la inversión acumulada de los lotes activos
                   </p>
                 </div>
                 <span className="text-sm font-extrabold tabular-nums">
@@ -2040,7 +2312,7 @@ export default function App() {
                 <div className="h-64">
                   {chartEvolucion.length === 0 ? (
                     <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
-                      Registra vuestra primera venta para activar la curva de ingresos.
+                      Registra una venta en un lote activo para visualizar la curva temporal.
                     </div>
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
@@ -2130,7 +2402,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Gráfica 3: Carga de Facturación DAC7 por Multicuenta */}
+            {/* Carga DAC7 por Multicuenta */}
             <div className={`p-5 rounded-2xl border ${theme.card}`}>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <div>
@@ -2515,7 +2787,9 @@ export default function App() {
                             >
                               {c.estado}
                             </span>
-                            <p className={`mt-1 font-medium ${theme.muted}`}>{c.responsable}</p>
+                            <div className="mt-1">
+                              <PartnerBadge partner={c.responsable} prefix="" compact />
+                            </div>
                           </td>
 
                           <td className="py-3.5 px-4 text-right">
@@ -2573,25 +2847,43 @@ export default function App() {
         )}
 
         {/* ==================================================================
-            PESTAÑA 4: ADMIN, SEGURIDAD PERSONAL Y AUDITORÍA
+            PESTAÑA 4: ADMIN, SEGURIDAD PERSONAL, LIMPIEZA HUÉRFANAS Y AUDITORÍA
            ================================================================== */}
         {activeTab === 'admin' && (
           <div key="admin-tab" className="space-y-6 vc-animate-in">
+            {/* Tarjeta automática de limpieza en 1 clic si hay ventas antiguas de lotes borrados */}
+            {totalOrphansCount > 0 && (
+              <div className="p-5 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle size={15} /> Registros antiguos de lotes ya eliminados detectados
+                  </span>
+                  <p className="text-xs text-amber-200/85">
+                    Hay {orphanVentas.length} venta(s) y {orphanProductos.length} artículo(s) antiguos de pruebas borradas anteriormente. Ya no inflan vuestra Caja Real, y puedes purgarlos definitivamente de Firebase en un clic.
+                  </p>
+                </div>
+                <button
+                  onClick={limpiarRegistrosHuerfanos}
+                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs cursor-pointer transition shrink-0"
+                >
+                  Limpiar {orphanVentas.length} ventas antiguas de lotes eliminados
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Bloque Seguridad Personal del Socio Activo */}
+              {/* Seguridad Personal del Socio Conectado */}
               <form
                 onSubmit={handleUpdatePartnerPassword}
                 className={`p-6 rounded-2xl border ${theme.card} space-y-4`}
               >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
-                      <KeyRound size={14} /> Seguridad de Acceso · {authenticatedAdmin}
-                    </span>
-                    <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                      Cambia tu contraseña personal cuando quieras (se sincroniza en todos tus dispositivos).
-                    </p>
-                  </div>
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                    <KeyRound size={14} /> Seguridad de Acceso · {authenticatedAdmin}
+                  </span>
+                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                    Actualiza tu contraseña personal de socio (se guarda en `config/security` de Firebase).
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2628,21 +2920,19 @@ export default function App() {
                 </button>
               </form>
 
-              {/* Bloque Exportación Excel */}
+              {/* Exportación Excel CSV */}
               <div className={`p-6 rounded-2xl border ${theme.card} flex flex-col justify-between gap-4`}>
                 <div>
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
                     <Download size={14} /> Copia Contable en Excel (.CSV)
                   </span>
                   <p className={`text-xs mt-1 leading-relaxed ${theme.muted}`}>
-                    Descarga al instante todas las referencias de todos los lotes con stock disponible, ingresos reales y márgenes acumulados listo para Microsoft Excel.
+                    Exporta todos los lotes activos indicando qué socio creó cada lote, unidades disponibles, ingresos reales y márgenes listo para abrir en Excel.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                  <span className={`text-xs ${theme.muted}`}>
-                    Sesión activa verificada: <strong className="text-current">{authenticatedAdmin}</strong>
-                  </span>
+                  <PartnerBadge partner={authenticatedAdmin} prefix="Conectado:" />
                   <button
                     onClick={exportarExcelCSV}
                     className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.28)]"
@@ -2661,12 +2951,12 @@ export default function App() {
                     <Activity size={14} /> Auditoría de Actividad en Tiempo Real
                   </h3>
                   <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Trazabilidad automática de accesos, ventas y cambios realizados por Esteban y Miguel
+                    Historial conjunto de accesos, creación de lotes, ventas y cambios de Miguel y Esteban
                   </p>
                 </div>
 
                 <div className={`flex p-1 rounded-xl border ${theme.subtle}`}>
-                  {['ALL', 'Esteban', 'Miguel'].map((f) => (
+                  {['ALL', 'Miguel', 'Esteban'].map((f) => (
                     <button
                       key={f}
                       onClick={() => setLogPartnerFilter(f)}
@@ -2697,15 +2987,7 @@ export default function App() {
                         className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${theme.subtle}`}
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`px-2 py-0.5 rounded-md font-extrabold ${
-                              l.admin === 'Esteban'
-                                ? 'bg-[#00b6bd]/20 text-[#00b6bd]'
-                                : 'bg-emerald-500/20 text-emerald-400'
-                            }`}
-                          >
-                            {l.admin}
-                          </span>
+                          <PartnerBadge partner={l.admin} prefix="" compact />
                           <span className="font-bold">{l.accion}:</span>
                           <span className={theme.muted}>{l.detalle}</span>
                         </div>
@@ -2971,7 +3253,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 4: CONFIRMACIÓN ELEGANTE (SIN ALERTAS DE NAVEGADOR) */}
+      {/* MODAL 4: CONFIRMACIÓN ELEGANTE */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className={`w-full max-w-sm rounded-3xl border p-6 space-y-4 vc-animate-in ${theme.card}`}>
