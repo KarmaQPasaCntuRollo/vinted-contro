@@ -12,7 +12,7 @@ import {
   onSnapshot
 } from 'firebase/firestore';
 import {
-  LayoutDashboard,
+  Wallet,
   FolderKanban,
   Smartphone,
   ShieldCheck,
@@ -40,7 +40,10 @@ import {
   KeyRound,
   Activity,
   TrendingUp,
-  Filter
+  Calendar,
+  Users,
+  Layers,
+  Award
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -51,12 +54,11 @@ import {
   XAxis,
   YAxis,
   Tooltip,
-  CartesianGrid,
-  Cell
+  CartesianGrid
 } from 'recharts';
 
 // ============================================================================
-// 1. CONFIGURACIÓN DE PRODUCCIÓN FIREBASE (PROYECTO: vinted-2422a)
+// 1. CONFIGURACIÓN DE FIREBASE (PROYECTO: vinted-2422a)
 // ============================================================================
 const firebaseConfig = {
   apiKey: "AIzaSyDpaDFsG0slekmBfpAUP6HIuQSrzwvzBwo",
@@ -72,8 +74,8 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-// Credenciales iniciales por defecto para los dos socios (editables desde Admin y Seguridad)
-const DEFAULT_PARTNER_CREDENTIALS = {
+// Credenciales iniciales de seguridad por socio (personalizables en seguridad/credenciales)
+const INITIAL_CREDENTIALS = {
   esteban: {
     username: 'esteban',
     pass: 'Esteban#5050',
@@ -87,21 +89,43 @@ const DEFAULT_PARTNER_CREDENTIALS = {
 };
 
 // ============================================================================
-// 2. UTILIDADES DE FORMATO, FECHA Y COMPRESIÓN DE IMAGEN
+// 2. UTILIDADES NUMÉRICAS, FECHAS Y COMPRESIÓN DE IMÁGENES
 // ============================================================================
-const fmt = (num) => {
-  const n = Number(num);
-  return new Intl.NumberFormat('es-ES', {
+const safeNum = (val) => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const fmt = (num) =>
+  new Intl.NumberFormat('es-ES', {
     style: 'currency',
     currency: 'EUR',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
-  }).format(Number.isFinite(n) ? n : 0);
+  }).format(safeNum(num));
+
+const calcPct = (num, den) => {
+  const n = safeNum(num);
+  const d = safeNum(den);
+  if (d <= 0) return 0;
+  return Math.min(100, Math.max(0, (n / d) * 100));
 };
 
-const safeNum = (val) => {
-  const parsed = Number(val);
-  return Number.isFinite(parsed) ? parsed : 0;
+const toLocalYMD = (dateObj) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const parseVentaDate = (venta) => {
+  if (venta?.fechaMs && Number.isFinite(Number(venta.fechaMs))) {
+    return new Date(Number(venta.fechaMs));
+  }
+  if (typeof venta?.fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(venta.fecha)) {
+    return new Date(`${venta.fecha}T12:00:00`);
+  }
+  return new Date();
 };
 
 const formatDateShort = (ms, fallbackStr) => {
@@ -118,10 +142,7 @@ const formatDateShort = (ms, fallbackStr) => {
   }
 };
 
-/**
- * Comprime cualquier foto subida desde móvil o PC a JPEG ligero Base64
- * para almacenarla directamente en Firestore de forma instantánea.
- */
+// Comprime imágenes a JPEG ligero en Base64 para guardarlas instantáneamente en Firestore
 const compressImage = (file) =>
   new Promise((resolve, reject) => {
     if (!file) return reject(new Error('Archivo vacío'));
@@ -155,49 +176,41 @@ const compressImage = (file) =>
     reader.readAsDataURL(file);
   });
 
-// Insignia visual diferenciada por socio (Miguel = Cian/Azul, Esteban = Esmeralda/Verde)
-const PartnerBadge = ({ partner, prefix = 'Creado por', compact = false }) => {
-  const normalized = partner === 'Miguel' ? 'Miguel' : partner === 'Esteban' ? 'Esteban' : null;
+// Insignia de identidad de socio (Esteban = Esmeralda, Miguel = Cian)
+const PartnerBadge = ({ partner, prefix = '', compact = false }) => {
+  const norm = partner === 'Miguel' ? 'Miguel' : partner === 'Esteban' ? 'Esteban' : null;
 
-  if (!normalized) {
+  if (!norm) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-zinc-500/15 text-zinc-400 border border-zinc-500/25">
-        Sin asignar
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
+        Sin socio asignado
       </span>
     );
   }
 
-  const isMiguel = normalized === 'Miguel';
-  const colorClasses = isMiguel
+  const isMiguel = norm === 'Miguel';
+  const colors = isMiguel
     ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30'
     : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30';
-  const avatarBg = isMiguel ? 'bg-cyan-400 text-[#061014]' : 'bg-emerald-400 text-[#06140e]';
+  const dot = isMiguel ? 'bg-cyan-400 text-[#041217]' : 'bg-emerald-400 text-[#04150e]';
 
   if (compact) {
     return (
-      <span
-        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${colorClasses}`}
-      >
-        <span className={`w-3.5 h-3.5 rounded text-[9px] font-black flex items-center justify-center ${avatarBg}`}>
-          {normalized[0]}
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${colors}`}>
+        <span className={`w-3.5 h-3.5 rounded text-[9px] font-black flex items-center justify-center ${dot}`}>
+          {norm[0]}
         </span>
-        <span>
-          {prefix} {normalized}
-        </span>
+        <span>{prefix ? `${prefix} ${norm}` : norm}</span>
       </span>
     );
   }
 
   return (
-    <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${colorClasses}`}
-    >
-      <span className={`w-4 h-4 rounded-full text-[10px] font-black flex items-center justify-center ${avatarBg}`}>
-        {normalized[0]}
+    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${colors}`}>
+      <span className={`w-4 h-4 rounded-full text-[10px] font-black flex items-center justify-center ${dot}`}>
+        {norm[0]}
       </span>
-      <span>
-        {prefix ? `${prefix} ${normalized}` : normalized}
-      </span>
+      <span>{prefix ? `${prefix} ${norm}` : norm}</span>
     </span>
   );
 };
@@ -206,35 +219,43 @@ const PartnerBadge = ({ partner, prefix = 'Creado por', compact = false }) => {
 // 3. COMPONENTE PRINCIPAL DE LA APLICACIÓN
 // ============================================================================
 export default function App() {
-  // --- Estados de Conexión Nube y Tema ---
+  // --- Estados de Conexión Firebase y Tema ---
   const [fbUser, setFbUser] = useState(null);
   const [fbError, setFbError] = useState('');
   const [syncReady, setSyncReady] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
 
-  // --- Estados del Portal de Seguridad Dual (Esteban & Miguel) ---
-  const [partnerCreds, setPartnerCreds] = useState(DEFAULT_PARTNER_CREDENTIALS);
-  const [authenticatedAdmin, setAuthenticatedAdmin] = useState(null); // 'Esteban' | 'Miguel' | null
+  // --- Estados de Acceso de Seguridad por Socio ---
+  const [partnerCreds, setPartnerCreds] = useState(INITIAL_CREDENTIALS);
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const saved = window.localStorage?.getItem('vinted_control_active_partner');
+      if (saved === 'Esteban' || saved === 'Miguel') return saved;
+    } catch {
+      // Ignorar errores de almacenamiento restringido
+    }
+    return null;
+  });
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);
-  const [rememberDevice, setRememberDevice] = useState(true);
   const [loginError, setLoginError] = useState('');
   const [loginShake, setLoginShake] = useState(false);
 
-  // --- Navegación Principal y Filtro de Autoría de Lotes ---
-  const [activeTab, setActiveTab] = useState('lotes'); // 'lotes' | 'dashboard' | 'cuentas' | 'admin'
+  // --- Navegación Principal ---
+  // 'mis-lotes' | 'caja' | 'cuentas' | 'admin'
+  const [activeTab, setActiveTab] = useState('mis-lotes');
   const [selectedLoteId, setSelectedLoteId] = useState(null);
-  const [loteCreatorFilter, setLoteCreatorFilter] = useState('ALL'); // 'ALL' | 'Miguel' | 'Esteban'
+  const [evolucionPeriodo, setEvolucionPeriodo] = useState('semanal'); // 'semanal' | 'mensual' | 'anual'
 
-  // --- Datos Sincronizados en Tiempo Real ---
+  // --- Colecciones en Tiempo Real ---
   const [lotes, setLotes] = useState([]);
   const [productos, setProductos] = useState([]);
   const [ventas, setVentas] = useState([]);
   const [cuentas, setCuentas] = useState([]);
   const [logs, setLogs] = useState([]);
 
-  // --- Estados de Lotes y Productos ---
+  // --- Formularios de Lotes y Productos ---
   const [nuevoLoteNombre, setNuevoLoteNombre] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [prodForm, setProdForm] = useState({
@@ -248,7 +269,7 @@ export default function App() {
   const [gastoEnvioInput, setGastoEnvioInput] = useState('0');
   const [gastosSavedBadge, setGastosSavedBadge] = useState(false);
 
-  // --- Modales de Acción, Confirmación y Vista Previa ---
+  // --- Modales Interactivos ---
   const [ventaModalProd, setVentaModalProd] = useState(null);
   const [precioVentaReal, setPrecioVentaReal] = useState('');
   const [cuentaVentaId, setCuentaVentaId] = useState('');
@@ -256,7 +277,7 @@ export default function App() {
   const [previewPhoto, setPreviewPhoto] = useState(null);
   const [confirmModal, setConfirmModal] = useState(null);
 
-  // --- Estados de Multicuentas ---
+  // --- Multicuentas ---
   const [showCuentaForm, setShowCuentaForm] = useState(false);
   const [editingCuentaId, setEditingCuentaId] = useState(null);
   const [cuentaSearch, setCuentaSearch] = useState('');
@@ -276,38 +297,24 @@ export default function App() {
   const [visiblePasswords, setVisiblePasswords] = useState({});
   const [copiedKey, setCopiedKey] = useState('');
 
-  // --- Estados de Admin, Cambio de Clave y Filtro de Auditoría ---
+  // --- Seguridad y Auditoría ---
   const [logPartnerFilter, setLogPartnerFilter] = useState('ALL');
   const [newPersonalPass, setNewPersonalPass] = useState('');
   const [confirmPersonalPass, setConfirmPersonalPass] = useState('');
   const [showNewPass, setShowNewPass] = useState(false);
 
-  // --- Notificaciones Flotantes (Toast Minimalista) ---
+  // --- Notificaciones Toast ---
   const [toast, setToast] = useState(null);
   const showToast = (msg, type = 'success') => {
     const id = Date.now();
     setToast({ id, msg, type });
     setTimeout(() => {
       setToast((prev) => (prev?.id === id ? null : prev));
-    }, 2900);
+    }, 2800);
   };
 
-  // Recuperar sesión persistente del dispositivo
-  useEffect(() => {
-    try {
-      const savedSession = window.sessionStorage?.getItem('vc_partner_session');
-      const savedPersistent = window.localStorage?.getItem('vc_partner_remember');
-      const active = savedSession || savedPersistent;
-      if (active === 'Esteban' || active === 'Miguel') {
-        setAuthenticatedAdmin(active);
-      }
-    } catch {
-      // Ignorar si almacenamiento restringido
-    }
-  }, []);
-
   // ==========================================================================
-  // CONEXIÓN SILENCIOSA A FIREBASE AUTH + SUSCRIPCIÓN EN TIEMPO REAL
+  // CONEXIÓN FIREBASE AUTH + SUSCRIPCIÓN EN TIEMPO REAL
   // ==========================================================================
   const initConnection = async () => {
     setFbError('');
@@ -333,25 +340,27 @@ export default function App() {
       setFbError(`Revisa las Reglas de Firestore Database (${err?.code || 'permisos'}).`);
     };
 
-    // Documento centralizado de contraseñas personalizadas en config/security
-    const unsubConfigSecurity = onSnapshot(
-      doc(db, 'config', 'security'),
+    // Escucha del documento seguridad/credenciales (sin bloquear si aún no existe)
+    const unsubCreds = onSnapshot(
+      doc(db, 'seguridad', 'credenciales'),
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
           setPartnerCreds({
             esteban: {
-              ...DEFAULT_PARTNER_CREDENTIALS.esteban,
+              ...INITIAL_CREDENTIALS.esteban,
               ...(data.esteban || {})
             },
             miguel: {
-              ...DEFAULT_PARTNER_CREDENTIALS.miguel,
+              ...INITIAL_CREDENTIALS.miguel,
               ...(data.miguel || {})
             }
           });
         }
       },
-      () => {}
+      () => {
+        // Si no existe aún o tarda, mantiene INITIAL_CREDENTIALS sin bloquear acceso
+      }
     );
 
     const unsubLotes = onSnapshot(
@@ -406,7 +415,7 @@ export default function App() {
     );
 
     return () => {
-      unsubConfigSecurity();
+      unsubCreds();
       unsubLotes();
       unsubProds();
       unsubVentas();
@@ -415,7 +424,7 @@ export default function App() {
     };
   }, [fbUser]);
 
-  // Lote actualmente seleccionado
+  // Lote actualmente abierto
   const selectedLote = useMemo(
     () => lotes.find((l) => l.id === selectedLoteId) || null,
     [lotes, selectedLoteId]
@@ -435,10 +444,10 @@ export default function App() {
   }, [selectedLoteId, selectedLote?.gastoDestacados, selectedLote?.gastoEnvio]);
 
   // ==========================================================================
-  // REGISTRO DE AUDITORÍA EN TIEMPO REAL
+  // AUDITORÍA DE MOVIMIENTOS
   // ==========================================================================
-  const registrarLog = async (accion, detalle, customAdmin = null) => {
-    const actor = customAdmin || authenticatedAdmin || 'Sistema';
+  const registrarLog = async (accion, detalle, actorOverride = null) => {
+    const actor = actorOverride || currentUser || 'Sistema';
     try {
       await addDoc(collection(db, 'logs'), {
         admin: actor,
@@ -448,7 +457,7 @@ export default function App() {
         fechaMs: Date.now()
       });
     } catch (e) {
-      console.error('Error guardando log:', e);
+      console.error('Error registrando log:', e);
     }
   };
 
@@ -457,72 +466,62 @@ export default function App() {
   // ==========================================================================
   const triggerShake = () => {
     setLoginShake(true);
-    setTimeout(() => setLoginShake(false), 500);
+    setTimeout(() => setLoginShake(false), 480);
   };
 
-  const handlePartnerLogin = async (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError('');
     const cleanUser = loginUsername.trim().toLowerCase();
-    const cleanPass = loginPassword;
-
-    const matchedPartner =
+    const target =
       cleanUser === 'esteban'
         ? partnerCreds.esteban
         : cleanUser === 'miguel'
         ? partnerCreds.miguel
         : null;
 
-    if (!matchedPartner || cleanPass !== matchedPartner.pass) {
-      setLoginError('Credenciales incorrectas. Verifica tu usuario y contraseña.');
+    if (!target || loginPassword !== target.pass) {
+      setLoginError('Usuario o contraseña incorrectos. Verifica tus datos.');
       triggerShake();
       return;
     }
 
-    const partnerName = matchedPartner.displayName;
-    setAuthenticatedAdmin(partnerName);
-    setCuentaForm((prev) => ({ ...prev, responsable: partnerName }));
+    const socio = target.displayName;
+    setCurrentUser(socio);
+    setSelectedLoteId(null);
+    setCuentaForm((prev) => ({ ...prev, responsable: socio }));
 
     try {
-      window.sessionStorage?.setItem('vc_partner_session', partnerName);
-      if (rememberDevice) {
-        window.localStorage?.setItem('vc_partner_remember', partnerName);
-      } else {
-        window.localStorage?.removeItem('vc_partner_remember');
-      }
+      window.localStorage?.setItem('vinted_control_active_partner', socio);
     } catch {
-      // Ignorar
+      // Ignorar si almacenamiento restringido
     }
 
     setLoginPassword('');
-    await registrarLog(
-      'Inicio de Sesión',
-      `Acceso verificado en el portal por ${partnerName}`,
-      partnerName
-    );
-    showToast(`Sesión iniciada como ${partnerName}`);
+    await registrarLog('Inicio de Sesión', `${socio} accedió a su cuenta personal`, socio);
+    showToast(`Bienvenido, ${socio}`);
   };
 
-  const handlePartnerLogout = async () => {
-    const prevPartner = authenticatedAdmin;
-    setAuthenticatedAdmin(null);
+  const handleLogout = async () => {
+    const prev = currentUser;
+    setCurrentUser(null);
+    setSelectedLoteId(null);
     setLoginPassword('');
     try {
-      window.sessionStorage?.removeItem('vc_partner_session');
-      window.localStorage?.removeItem('vc_partner_remember');
+      window.localStorage?.removeItem('vinted_control_active_partner');
     } catch {
       // Ignorar
     }
-    if (prevPartner) {
-      await registrarLog('Cierre de Sesión', `${prevPartner} bloqueó su sesión`, prevPartner);
+    if (prev) {
+      await registrarLog('Cierre de Sesión', `${prev} cerró sesión`, prev);
     }
   };
 
-  const handleUpdatePartnerPassword = async (e) => {
+  const handleChangePassword = async (e) => {
     e.preventDefault();
-    if (!authenticatedAdmin) return;
+    if (!currentUser) return;
     if (newPersonalPass.trim().length < 6) {
-      showToast('La nueva contraseña debe tener al menos 6 caracteres', 'error');
+      showToast('La contraseña nueva debe tener al menos 6 caracteres', 'error');
       return;
     }
     if (newPersonalPass !== confirmPersonalPass) {
@@ -530,8 +529,8 @@ export default function App() {
       return;
     }
 
-    const key = authenticatedAdmin.toLowerCase();
-    const updatedPayload = {
+    const key = currentUser.toLowerCase();
+    const updated = {
       ...partnerCreds,
       [key]: {
         ...partnerCreds[key],
@@ -540,67 +539,64 @@ export default function App() {
     };
 
     try {
-      await setDoc(doc(db, 'config', 'security'), updatedPayload, { merge: true });
+      await setDoc(doc(db, 'seguridad', 'credenciales'), updated, { merge: true });
       setNewPersonalPass('');
       setConfirmPersonalPass('');
-      await registrarLog(
-        'Seguridad',
-        `${authenticatedAdmin} actualizó su contraseña personal de acceso`
-      );
-      showToast('Contraseña personal actualizada en la nube');
+      await registrarLog('Seguridad', `${currentUser} actualizó su contraseña personal`);
+      showToast('Contraseña personal guardada en seguridad/credenciales');
     } catch {
-      showToast('Error al guardar la contraseña en Firebase', 'error');
+      showToast('No se pudo guardar la contraseña en Firebase', 'error');
     }
   };
 
   // ==========================================================================
-  // OPERACIONES DE NEGOCIO: LOTES (CON AUTORÍA), PRODUCTOS, VENTAS Y CUENTAS
+  // ACCIONES DE LOTES PROPIOS, PRODUCTOS, VENTAS Y MULTICUENTAS
   // ==========================================================================
-  const crearLote = async (e) => {
+  const crearLotePropio = async (e) => {
     e.preventDefault();
-    if (!nuevoLoteNombre.trim()) return;
+    if (!nuevoLoteNombre.trim() || !currentUser) return;
     const now = Date.now();
     const fechaLegible = new Date(now).toLocaleDateString('es-ES', {
       day: '2-digit',
       month: 'short',
       year: 'numeric'
     });
+    const nombreLimpio = nuevoLoteNombre.trim();
 
     try {
-      const nombreLimpio = nuevoLoteNombre.trim();
       const docRef = await addDoc(collection(db, 'lotes'), {
         nombre: nombreLimpio,
-        creadoPor: authenticatedAdmin, // 'Miguel' o 'Esteban'
+        creadoPor: currentUser,
         fechaCreacion: fechaLegible,
         gastoDestacados: 0,
         gastoEnvio: 0,
         createdAt: now
       });
-      await registrarLog(
-        'Crear Lote',
-        `Creó el lote "${nombreLimpio}" (Creado por ${authenticatedAdmin})`
-      );
+      await registrarLog('Crear Lote', `Creó su lote propio "${nombreLimpio}"`);
       setNuevoLoteNombre('');
       setSelectedLoteId(docRef.id);
-      showToast(`Lote "${nombreLimpio}" creado por ${authenticatedAdmin}`);
+      showToast(`Lote "${nombreLimpio}" creado en tu cuenta`);
     } catch {
-      showToast('No se pudo crear el lote', 'error');
+      showToast('Error al crear el lote', 'error');
     }
   };
 
-  const cambiarCreadorLote = async (nuevoSocio) => {
-    if (!selectedLote || !nuevoSocio) return;
+  const asignarSocioALote = async (loteObj, socioDestino) => {
+    if (!loteObj || !socioDestino) return;
     try {
-      await updateDoc(doc(db, 'lotes', selectedLote.id), {
-        creadoPor: nuevoSocio
+      await updateDoc(doc(db, 'lotes', loteObj.id), {
+        creadoPor: socioDestino
       });
       await registrarLog(
-        'Autoría Lote',
-        `Asignó el lote "${selectedLote.nombre}" como creado por ${nuevoSocio}`
+        'Asignar Lote',
+        `Asignó el lote "${loteObj.nombre}" a la cuenta de ${socioDestino}`
       );
-      showToast(`Lote asignado a ${nuevoSocio}`);
+      if (selectedLoteId === loteObj.id && socioDestino !== currentUser) {
+        setSelectedLoteId(null);
+      }
+      showToast(`Lote "${loteObj.nombre}" asignado a ${socioDestino}`);
     } catch {
-      showToast('No se pudo cambiar el creador del lote', 'error');
+      showToast('No se pudo reasignar el lote', 'error');
     }
   };
 
@@ -619,19 +615,18 @@ export default function App() {
         'Gastos Lote',
         `Actualizó gastos de "${selectedLote.nombre}": Destacados ${fmt(dest)} | Envío ${fmt(env)}`
       );
-      showToast('Gastos generales del lote guardados');
+      showToast('Gastos generales actualizados');
     } catch {
       showToast('Error al guardar los gastos', 'error');
     }
   };
 
-  // Eliminación limpia en cascada (Lote + Productos del lote + Ventas del lote)
   const eliminarLote = (lote) => {
     const prodsDelLote = productos.filter((p) => p.loteId === lote.id);
     const ventasDelLote = ventas.filter((v) => v.loteId === lote.id);
     setConfirmModal({
       title: `¿Eliminar "${lote.nombre}"?`,
-      message: `Se borrará este lote junto con sus ${prodsDelLote.length} artículo(s) y sus ${ventasDelLote.length} venta(s) registradas para no dejar importes fantasma en la Caja Real.`,
+      message: `Se borrará este lote junto con sus ${prodsDelLote.length} artículo(s) y ${ventasDelLote.length} venta(s) asociadas para mantener cuadradas tus cuentas y La Caja.`,
       onConfirm: async () => {
         try {
           for (const v of ventasDelLote) {
@@ -643,7 +638,7 @@ export default function App() {
           await deleteDoc(doc(db, 'lotes', lote.id));
           if (selectedLoteId === lote.id) setSelectedLoteId(null);
           await registrarLog('Borrar Lote', `Eliminó el lote "${lote.nombre}" y sus registros`);
-          showToast('Lote, artículos y ventas asociadas eliminados');
+          showToast('Lote eliminado correctamente');
         } catch {
           showToast('Error al eliminar el lote', 'error');
         }
@@ -661,9 +656,9 @@ export default function App() {
       } else {
         setProdForm({ ...prodForm, foto: base64 });
       }
-      showToast('Imagen optimizada lista');
+      showToast('Foto comprimida lista');
     } catch {
-      showToast('No se pudo procesar la imagen', 'error');
+      showToast('No se pudo procesar la foto', 'error');
     }
   };
 
@@ -685,13 +680,13 @@ export default function App() {
         precioCompra: pCompra,
         precioVentaObjetivo: pVenta,
         ingresadoReal: 0,
-        creadoPor: authenticatedAdmin, // Registra quién subió la prenda
+        creadoPor: currentUser,
         createdAt: Date.now()
       });
 
       await registrarLog(
         'Añadir Producto',
-        `Añadió ${uds}x "${nombreLimpio}" en ${selectedLote.nombre}`
+        `Añadió ${uds}x "${nombreLimpio}" en "${selectedLote.nombre}"`
       );
 
       setProdForm({
@@ -701,7 +696,7 @@ export default function App() {
         precioCompra: '',
         precioVenta: ''
       });
-      showToast(`"${nombreLimpio}" añadido por ${authenticatedAdmin}`);
+      showToast(`"${nombreLimpio}" añadido al lote`);
     } catch {
       showToast('Error al añadir el artículo', 'error');
     }
@@ -730,19 +725,18 @@ export default function App() {
       setEditProdModal(null);
       showToast('Artículo actualizado');
     } catch {
-      showToast('Error al editar artículo', 'error');
+      showToast('Error al actualizar el artículo', 'error');
     }
   };
 
-  // Al borrar un producto también limpia sus ventas asociadas para mantener cuadrada la caja
   const solicitarBorrarProducto = (prod) => {
     const ventasDelProd = ventas.filter((v) => v.productoId === prod.id);
     setConfirmModal({
       title: `¿Borrar "${prod.nombre}"?`,
       message:
         ventasDelProd.length > 0
-          ? `Se eliminará el artículo y sus ${ventasDelProd.length} venta(s) asociadas para mantener cuadrada la caja.`
-          : `Se quitará este artículo del inventario de este lote.`,
+          ? `Se eliminará este artículo y sus ${ventasDelProd.length} venta(s) asociadas para mantener cuadrada la recolección.`
+          : `Se quitará este artículo del stock del lote.`,
       onConfirm: async () => {
         try {
           for (const v of ventasDelProd) {
@@ -752,17 +746,19 @@ export default function App() {
           await registrarLog('Borrar Producto', `Borró "${prod.nombre}"`);
           showToast('Artículo eliminado');
         } catch {
-          showToast('Error al borrar el artículo', 'error');
+          showToast('Error al eliminar el artículo', 'error');
         }
       }
     });
   };
 
-  // --- Ventas Manuales ---
   const abrirModalVenta = (prod) => {
     setVentaModalProd(prod);
     setPrecioVentaReal(String(prod.precioVentaObjetivo ?? ''));
-    const primeraActiva = cuentas.find((c) => c.estado === 'Abierta');
+    const primeraMia = cuentas.find(
+      (c) => c.estado === 'Abierta' && c.responsable === currentUser
+    );
+    const primeraActiva = primeraMia || cuentas.find((c) => c.estado === 'Abierta');
     setCuentaVentaId(primeraActiva ? primeraActiva.id : '');
   };
 
@@ -779,6 +775,8 @@ export default function App() {
       ? `${cuentaUsada.usuarioVinted ? '@' + cuentaUsada.usuarioVinted : cuentaUsada.dispositivo}`
       : 'Sin cuenta asignada';
 
+    const nowObj = new Date();
+
     try {
       await updateDoc(doc(db, 'productos', ventaModalProd.id), {
         unidadesVendidas: safeNum(ventaModalProd.unidadesVendidas) + 1,
@@ -794,11 +792,11 @@ export default function App() {
         beneficioBruto: beneficioUd,
         cuentaId: cuentaUsada ? cuentaUsada.id : '',
         cuentaNombre: etiquetaCuenta,
-        admin: authenticatedAdmin,
-        creadoPor: authenticatedAdmin,
-        fecha: new Date().toISOString().split('T')[0],
-        fechaHora: new Date().toLocaleString('es-ES'),
-        fechaMs: Date.now()
+        admin: currentUser,
+        creadoPor: currentUser,
+        fecha: toLocalYMD(nowObj),
+        fechaHora: nowObj.toLocaleString('es-ES'),
+        fechaMs: nowObj.getTime()
       });
 
       await registrarLog(
@@ -807,23 +805,26 @@ export default function App() {
       );
 
       setVentaModalProd(null);
-      showToast(`Venta cerrada por ${authenticatedAdmin}: ${fmt(precioFinal)}`);
+      showToast(`Venta registrada: ${fmt(precioFinal)}`);
     } catch {
-      showToast('Error registrando la venta', 'error');
+      showToast('Error al registrar la venta', 'error');
     }
   };
 
   const solicitarDeshacerVenta = (venta) => {
     setConfirmModal({
       title: '¿Anular esta venta?',
-      message: `Se restarán ${fmt(venta.precioVentaReal)} de la caja y se devolverá 1 unidad al stock de "${venta.productoNombre}".`,
+      message: `Se restarán ${fmt(venta.precioVentaReal)} de la recolección y se devolverá 1 unidad al stock disponible de "${venta.productoNombre}".`,
       onConfirm: async () => {
         try {
           const prod = productos.find((p) => p.id === venta.productoId);
           if (prod) {
             await updateDoc(doc(db, 'productos', prod.id), {
               unidadesVendidas: Math.max(0, safeNum(prod.unidadesVendidas) - 1),
-              ingresadoReal: Math.max(0, safeNum(prod.ingresadoReal) - safeNum(venta.precioVentaReal))
+              ingresadoReal: Math.max(
+                0,
+                safeNum(prod.ingresadoReal) - safeNum(venta.precioVentaReal)
+              )
             });
           }
           await deleteDoc(doc(db, 'ventas', venta.id));
@@ -831,7 +832,7 @@ export default function App() {
             'Anular Venta',
             `Anuló venta de "${venta.productoNombre}" (${fmt(venta.precioVentaReal)})`
           );
-          showToast('Venta anulada y stock restaurado');
+          showToast('Venta anulada y 1 ud devuelta al stock');
         } catch {
           showToast('Error al anular la venta', 'error');
         }
@@ -839,7 +840,6 @@ export default function App() {
     });
   };
 
-  // --- Multicuentas ---
   const guardarCuenta = async (e) => {
     e.preventDefault();
     const limpio = {
@@ -848,10 +848,10 @@ export default function App() {
     };
     try {
       if (editingCuentaId) {
-        const { id: _unusedId, ...payload } = limpio;
+        const { id: _unused, ...payload } = limpio;
         await updateDoc(doc(db, 'cuentas', editingCuentaId), payload);
         await registrarLog(
-          'Editar Cuenta',
+          'Editar Multicuenta',
           `Actualizó cuenta ${limpio.usuarioVinted || limpio.dispositivo}`
         );
         showToast('Multicuenta actualizada');
@@ -861,10 +861,10 @@ export default function App() {
           createdAt: Date.now()
         });
         await registrarLog(
-          'Nueva Cuenta',
+          'Nueva Multicuenta',
           `Registró cuenta ${limpio.usuarioVinted || limpio.dispositivo}`
         );
-        showToast('Nueva multicuenta guardada');
+        showToast('Multicuenta añadida');
       }
       setShowCuentaForm(false);
       setEditingCuentaId(null);
@@ -879,14 +879,14 @@ export default function App() {
         iban: '',
         tipo: 'Particular',
         estado: 'Abierta',
-        responsable: authenticatedAdmin || 'Esteban'
+        responsable: currentUser || 'Esteban'
       });
     } catch {
-      showToast('Error guardando la cuenta', 'error');
+      showToast('Error al guardar la multicuenta', 'error');
     }
   };
 
-  const copiarTexto = async (key, txt, etiqueta = 'Dato') => {
+  const copiarTexto = async (key, txt, label = 'Dato') => {
     if (!txt) return;
     try {
       await navigator.clipboard.writeText(String(txt));
@@ -899,16 +899,16 @@ export default function App() {
       document.body.removeChild(area);
     }
     setCopiedKey(key);
-    showToast(`${etiqueta} copiado al portapapeles`);
-    setTimeout(() => setCopiedKey(''), 1600);
+    showToast(`${label} copiado`);
+    setTimeout(() => setCopiedKey(''), 1500);
   };
 
   // ==========================================================================
-  // FILTRADO ANTI-HUÉRFANOS + MOTOR DE CÁLCULO FINANCIERO CONJUNTO 50/50
+  // 4. MOTOR DE CÁLCULO FINANCIERO: INDIVIDUAL (MIS LOTES) Y GLOBAL (LA CAJA)
   // ==========================================================================
   const validLoteIds = useMemo(() => new Set(lotes.map((l) => l.id)), [lotes]);
 
-  // Solo contabilizamos productos y ventas pertenecientes a lotes activos reales
+  // Filtrado estricto anti-huérfanos
   const activeProductos = useMemo(
     () => productos.filter((p) => validLoteIds.has(p.loteId)),
     [productos, validLoteIds]
@@ -919,7 +919,6 @@ export default function App() {
     [ventas, validLoteIds]
   );
 
-  // Detectar registros huérfanos antiguos (de pruebas borradas anteriormente) para limpieza 1-clic
   const orphanVentas = useMemo(
     () => (syncReady ? ventas.filter((v) => !validLoteIds.has(v.loteId)) : []),
     [ventas, validLoteIds, syncReady]
@@ -930,10 +929,7 @@ export default function App() {
   );
 
   const limpiarRegistrosHuerfanos = async () => {
-    const totalVentasHuerfanas = orphanVentas.length;
-    const totalProdsHuerfanos = orphanProductos.length;
-    if (totalVentasHuerfanas === 0 && totalProdsHuerfanos === 0) return;
-
+    if (orphanVentas.length === 0 && orphanProductos.length === 0) return;
     try {
       for (const v of orphanVentas) {
         await deleteDoc(doc(db, 'ventas', v.id));
@@ -943,60 +939,64 @@ export default function App() {
       }
       await registrarLog(
         'Limpieza Base Datos',
-        `Eliminó ${totalVentasHuerfanas} venta(s) y ${totalProdsHuerfanos} producto(s) antiguos de lotes ya borrados`
+        `Eliminó ${orphanVentas.length} venta(s) y ${orphanProductos.length} artículo(s) huérfanos`
       );
-      showToast('Registros antiguos de lotes eliminados purgados de Firebase');
+      showToast('Ventas huérfanas limpiadas definitivamente');
     } catch {
-      showToast('Error al limpiar registros antiguos', 'error');
+      showToast('Error durante la limpieza', 'error');
     }
   };
 
-  const calcularMetricas = (loteTargetId = null) => {
-    const lotesFiltrados = loteTargetId ? lotes.filter((l) => l.id === loteTargetId) : lotes;
-    const prodsFiltrados = loteTargetId
-      ? activeProductos.filter((p) => p.loteId === loteTargetId)
-      : activeProductos;
-    const ventasFiltradas = loteTargetId
-      ? activeVentas.filter((v) => v.loteId === loteTargetId)
-      : activeVentas;
+  /**
+   * Calcula todas las métricas financieras de un subconjunto arbitrario de lotes
+   * de forma 100% íntegra (sin dividir entre dos).
+   */
+  const calcularMetricasDeLotes = (subsetLotes) => {
+    const subsetIds = new Set(subsetLotes.map((l) => l.id));
+    const subsetProds = activeProductos.filter((p) => subsetIds.has(p.loteId));
+    const subsetVentas = activeVentas.filter((v) => subsetIds.has(v.loteId));
 
-    const costePrendas = prodsFiltrados.reduce(
+    const costePrendas = subsetProds.reduce(
       (acc, p) => acc + safeNum(p.precioCompra) * safeNum(p.unidadesCompradas),
       0
     );
-    const totalDestacados = lotesFiltrados.reduce(
+    const totalDestacados = subsetLotes.reduce(
       (acc, l) => acc + safeNum(l.gastoDestacados),
       0
     );
-    const totalEnvio = lotesFiltrados.reduce((acc, l) => acc + safeNum(l.gastoEnvio), 0);
+    const totalEnvio = subsetLotes.reduce((acc, l) => acc + safeNum(l.gastoEnvio), 0);
     const inversionTotal = costePrendas + totalDestacados + totalEnvio;
 
-    const udsCompradas = prodsFiltrados.reduce(
+    const udsCompradas = subsetProds.reduce(
       (acc, p) => acc + safeNum(p.unidadesCompradas),
       0
     );
-    const udsVendidas = prodsFiltrados.reduce(
+    const udsVendidas = subsetProds.reduce(
       (acc, p) => acc + safeNum(p.unidadesVendidas),
       0
     );
     const stockDisponible = Math.max(0, udsCompradas - udsVendidas);
 
-    const valorStockRestante = prodsFiltrados.reduce((acc, p) => {
+    const valorStockRestante = subsetProds.reduce((acc, p) => {
       const disp = Math.max(0, safeNum(p.unidadesCompradas) - safeNum(p.unidadesVendidas));
       return acc + disp * safeNum(p.precioVentaObjetivo);
     }, 0);
 
-    const cajaRealHoy = ventasFiltradas.reduce(
+    const recoleccionHoy = subsetVentas.reduce(
       (acc, v) => acc + safeNum(v.precioVentaReal),
       0
     );
-    const facturacionEsperada = cajaRealHoy + valorStockRestante;
+    const facturacionEsperada = recoleccionHoy + valorStockRestante;
 
-    const limpioBolsilloHoy = Math.max(0, cajaRealHoy - inversionTotal);
-    const beneficioNetoEsperado = facturacionEsperada - inversionTotal;
-    const faltaParaCubrir = Math.max(0, inversionTotal - cajaRealHoy);
+    // Beneficio limpio en mano tras cubrir la inversión de esos lotes
+    const beneficioLimpioHoy = Math.max(0, recoleccionHoy - inversionTotal);
+    const balanceNetoContable = recoleccionHoy - inversionTotal;
+    const beneficioEsperado100 = facturacionEsperada - inversionTotal;
+    const faltaRecuperar = Math.max(0, inversionTotal - recoleccionHoy);
+    const porcentajeRecuperacion = calcPct(recoleccionHoy, inversionTotal);
 
     return {
+      numLotes: subsetLotes.length,
       costePrendas,
       totalDestacados,
       totalEnvio,
@@ -1004,40 +1004,235 @@ export default function App() {
       udsCompradas,
       udsVendidas,
       stockDisponible,
+      recoleccionHoy,
       facturacionEsperada,
-      cajaRealHoy,
-      limpioBolsilloHoy,
-      beneficioNetoEsperado,
-      faltaParaCubrir,
-      porcentajeRecuperacion:
-        inversionTotal > 0 ? Math.min(100, (cajaRealHoy / inversionTotal) * 100) : 0
+      beneficioLimpioHoy,
+      balanceNetoContable,
+      beneficioEsperado100,
+      faltaRecuperar,
+      porcentajeRecuperacion
     };
   };
 
-  const globalMetrics = useMemo(
-    () => calcularMetricas(null),
+  // Subconjuntos de lotes por socio y sin asignar
+  const lotesEsteban = useMemo(
+    () => lotes.filter((l) => l.creadoPor === 'Esteban'),
+    [lotes]
+  );
+  const lotesMiguel = useMemo(
+    () => lotes.filter((l) => l.creadoPor === 'Miguel'),
+    [lotes]
+  );
+  const lotesSinAsignar = useMemo(
+    () => lotes.filter((l) => l.creadoPor !== 'Esteban' && l.creadoPor !== 'Miguel'),
+    [lotes]
+  );
+
+  // Lotes propios del socio conectado actualmente
+  const misLotes = useMemo(() => {
+    if (currentUser === 'Esteban') return lotesEsteban;
+    if (currentUser === 'Miguel') return lotesMiguel;
+    return [];
+  }, [currentUser, lotesEsteban, lotesMiguel]);
+
+  // Métricas individuales del socio conectado, comparativas y globales
+  const misMetricas = useMemo(
+    () => calcularMetricasDeLotes(misLotes),
+    [misLotes, activeProductos, activeVentas]
+  );
+
+  const metricasEsteban = useMemo(
+    () => calcularMetricasDeLotes(lotesEsteban),
+    [lotesEsteban, activeProductos, activeVentas]
+  );
+
+  const metricasMiguel = useMemo(
+    () => calcularMetricasDeLotes(lotesMiguel),
+    [lotesMiguel, activeProductos, activeVentas]
+  );
+
+  const metricasGlobalesCaja = useMemo(
+    () => calcularMetricasDeLotes(lotes),
     [lotes, activeProductos, activeVentas]
   );
-  const loteMetrics = useMemo(
-    () => (selectedLoteId ? calcularMetricas(selectedLoteId) : null),
-    [selectedLoteId, lotes, activeProductos, activeVentas]
+
+  const selectedLoteMetrics = useMemo(
+    () => (selectedLote ? calcularMetricasDeLotes([selectedLote]) : null),
+    [selectedLote, activeProductos, activeVentas]
   );
 
-  // Contadores y lista filtrada por creador de lote
-  const loteCreatorCounts = useMemo(() => {
+  // ==========================================================================
+  // EVOLUCIÓN TEMPORAL DINÁMICA EN LA CAJA (SEMANAL | MENSUAL | ANUAL)
+  // ==========================================================================
+  const evolucionDataObj = useMemo(() => {
+    const now = new Date();
+    const todayEnd = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      23,
+      59,
+      59,
+      999
+    );
+
+    const diasCortos = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+    const mesesCortos = [
+      'Ene',
+      'Feb',
+      'Mar',
+      'Abr',
+      'May',
+      'Jun',
+      'Jul',
+      'Ago',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dic'
+    ];
+
+    if (evolucionPeriodo === 'semanal') {
+      // Últimos 7 días día por día
+      const buckets = [];
+      const mapByYMD = {};
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const key = toLocalYMD(d);
+        const label = `${diasCortos[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}`;
+        const item = { key, etiqueta: label, recoleccion: 0, beneficio: 0, ventas: 0 };
+        buckets.push(item);
+        mapByYMD[key] = item;
+      }
+
+      let totalRec = 0;
+      let totalBen = 0;
+      let countVentas = 0;
+
+      activeVentas.forEach((v) => {
+        const d = parseVentaDate(v);
+        const key = toLocalYMD(d);
+        if (mapByYMD[key]) {
+          const rec = safeNum(v.precioVentaReal);
+          const ben = safeNum(v.beneficioBruto);
+          mapByYMD[key].recoleccion += rec;
+          mapByYMD[key].beneficio += ben;
+          mapByYMD[key].ventas += 1;
+          totalRec += rec;
+          totalBen += ben;
+          countVentas += 1;
+        }
+      });
+
+      return {
+        tituloRango: 'Últimos 7 días (día a día)',
+        puntos: buckets,
+        recoleccionPeriodo: totalRec,
+        beneficioPeriodo: totalBen,
+        ventasPeriodo: countVentas
+      };
+    }
+
+    if (evolucionPeriodo === 'mensual') {
+      // Últimos 30 días día por día
+      const buckets = [];
+      const mapByYMD = {};
+      for (let i = 29; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const key = toLocalYMD(d);
+        const label = `${String(d.getDate()).padStart(2, '0')} ${mesesCortos[d.getMonth()]}`;
+        const item = { key, etiqueta: label, recoleccion: 0, beneficio: 0, ventas: 0 };
+        buckets.push(item);
+        mapByYMD[key] = item;
+      }
+
+      let totalRec = 0;
+      let totalBen = 0;
+      let countVentas = 0;
+
+      activeVentas.forEach((v) => {
+        const d = parseVentaDate(v);
+        if (d <= todayEnd) {
+          const key = toLocalYMD(d);
+          if (mapByYMD[key]) {
+            const rec = safeNum(v.precioVentaReal);
+            const ben = safeNum(v.beneficioBruto);
+            mapByYMD[key].recoleccion += rec;
+            mapByYMD[key].beneficio += ben;
+            mapByYMD[key].ventas += 1;
+            totalRec += rec;
+            totalBen += ben;
+            countVentas += 1;
+          }
+        }
+      });
+
+      return {
+        tituloRango: 'Últimos 30 días',
+        puntos: buckets,
+        recoleccionPeriodo: totalRec,
+        beneficioPeriodo: totalBen,
+        ventasPeriodo: countVentas
+      };
+    }
+
+    // Vista 'anual': 12 meses del año actual (Ene - Dic)
+    const currentYear = now.getFullYear();
+    const buckets = mesesCortos.map((mesNombre, idx) => ({
+      key: `${currentYear}-${idx}`,
+      etiqueta: mesNombre,
+      recoleccion: 0,
+      beneficio: 0,
+      ventas: 0
+    }));
+
+    let totalRec = 0;
+    let totalBen = 0;
+    let countVentas = 0;
+
+    activeVentas.forEach((v) => {
+      const d = parseVentaDate(v);
+      if (d.getFullYear() === currentYear) {
+        const mIdx = d.getMonth();
+        const rec = safeNum(v.precioVentaReal);
+        const ben = safeNum(v.beneficioBruto);
+        buckets[mIdx].recoleccion += rec;
+        buckets[mIdx].beneficio += ben;
+        buckets[mIdx].ventas += 1;
+        totalRec += rec;
+        totalBen += ben;
+        countVentas += 1;
+      }
+    });
+
     return {
-      ALL: lotes.length,
-      Miguel: lotes.filter((l) => l.creadoPor === 'Miguel').length,
-      Esteban: lotes.filter((l) => l.creadoPor === 'Esteban').length
+      tituloRango: `Año ${currentYear} (Enero - Diciembre)`,
+      puntos: buckets,
+      recoleccionPeriodo: totalRec,
+      beneficioPeriodo: totalBen,
+      ventasPeriodo: countVentas
     };
-  }, [lotes]);
+  }, [activeVentas, evolucionPeriodo]);
 
-  const filteredLotes = useMemo(() => {
-    if (loteCreatorFilter === 'ALL') return lotes;
-    return lotes.filter((l) => l.creadoPor === loteCreatorFilter);
-  }, [lotes, loteCreatorFilter]);
+  // Ranking Top Artículos Globales en La Caja
+  const chartTopProductos = useMemo(() => {
+    return [...activeProductos]
+      .map((p) => {
+        const ben =
+          safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
+        return {
+          nombre: (p.nombre || '').length > 15 ? p.nombre.slice(0, 14) + '…' : p.nombre || 'Item',
+          ingresos: safeNum(p.ingresadoReal),
+          beneficio: Math.max(0, ben),
+          vendidas: safeNum(p.unidadesVendidas)
+        };
+      })
+      .filter((p) => p.vendidas > 0)
+      .sort((a, b) => b.ingresos - a.ingresos)
+      .slice(0, 6);
+  }, [activeProductos]);
 
-  // Multicuentas enriquecidas con métricas DAC7 (solo ventas activas válidas)
+  // Multicuentas enriquecidas con Semáforo DAC7
   const cuentasConDAC7 = useMemo(() => {
     return cuentas.map((c) => {
       const ventasCuenta = activeVentas.filter((v) => v.cuentaId === c.id);
@@ -1063,73 +1258,33 @@ export default function App() {
     });
   }, [cuentas, activeVentas]);
 
-  // Gráficas del Dashboard (usando exclusivamente activeVentas y activeProductos)
-  const chartEvolucion = useMemo(() => {
-    const grouped = {};
-    [...activeVentas].reverse().forEach((v) => {
-      const dia = v.fecha || 'Hoy';
-      if (!grouped[dia]) grouped[dia] = { fecha: dia, ingresos: 0, beneficio: 0 };
-      grouped[dia].ingresos += safeNum(v.precioVentaReal);
-      grouped[dia].beneficio += safeNum(v.beneficioBruto);
-    });
-    return Object.values(grouped);
-  }, [activeVentas]);
-
-  const chartTopProductos = useMemo(() => {
-    return [...activeProductos]
-      .map((p) => {
-        const ben =
-          safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
-        return {
-          nombre: p.nombre.length > 16 ? p.nombre.slice(0, 15) + '…' : p.nombre,
-          ingresos: safeNum(p.ingresadoReal),
-          beneficio: Math.max(0, ben),
-          vendidas: safeNum(p.unidadesVendidas)
-        };
-      })
-      .filter((p) => p.vendidas > 0)
-      .sort((a, b) => b.ingresos - a.ingresos)
-      .slice(0, 6);
-  }, [activeProductos]);
-
-  const chartDAC7 = useMemo(() => {
-    return cuentasConDAC7
-      .filter((c) => c.estado !== 'Sin crear')
-      .map((c) => ({
-        cuenta: c.usuarioVinted ? `@${c.usuarioVinted}` : c.dispositivo || 'Cuenta',
-        facturado: c.eurosCuenta,
-        ventas: c.numVentas,
-        nivel: c.nivel
-      }));
-  }, [cuentasConDAC7]);
-
-  // Exportar Reporte Completo a Excel (.CSV UTF-8 BOM con autoría de Lote y Producto)
+  // Exportar CSV compatible con Excel con Socio Propietario
   const exportarExcelCSV = () => {
     const headers = [
       'Lote',
-      'Lote Creado Por',
+      'Socio Propietario',
       'Producto',
-      'Añadido Por',
       'Uds Compradas',
       'Uds Vendidas',
       'Stock Disponible',
-      'Compra Ud (€)',
-      'Venta Objetivo (€)',
+      'Precio Compra Ud (€)',
+      'Precio Venta Objetivo (€)',
       'Ingresado Real (€)',
-      'Margen Acumulado (€)'
+      'Beneficio Acumulado Prenda (€)'
     ];
+
     const rows = activeProductos.map((p) => {
       const loteObj = lotes.find((l) => l.id === p.loteId);
       const loteNom = loteObj?.nombre || 'Sin lote';
-      const loteAutor = loteObj?.creadoPor || 'Conjunto';
+      const propietario = loteObj?.creadoPor || 'Sin asignar';
       const disp = Math.max(0, safeNum(p.unidadesCompradas) - safeNum(p.unidadesVendidas));
       const ben =
         safeNum(p.ingresadoReal) - safeNum(p.precioCompra) * safeNum(p.unidadesVendidas);
+
       return [
         `"${loteNom.replace(/"/g, '""')}"`,
-        `"${loteAutor}"`,
+        `"${propietario}"`,
         `"${(p.nombre || '').replace(/"/g, '""')}"`,
-        `"${p.creadoPor || 'Conjunto'}"`,
         safeNum(p.unidadesCompradas),
         safeNum(p.unidadesVendidas),
         disp,
@@ -1145,49 +1300,49 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Vinted_Pro_5050_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Vinted_Control_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    registrarLog('Exportar Excel', 'Descargó informe completo CSV');
+    registrarLog('Exportar Excel', 'Descargó inventario completo en CSV');
     showToast('Archivo Excel (.CSV) descargado');
   };
 
   // ==========================================================================
-  // TOKENS VISUALES: MODO OSCURO OBSIDIANA FUTURISTA + MODO CLARO CRISTAL
+  // TOKENS ESTÉTICOS FUTURISTAS & GLASSMORPHISM
   // ==========================================================================
   const theme = {
-    bg: darkMode ? 'bg-[#07090d] text-zinc-100' : 'bg-[#f3f6fa] text-slate-900',
+    bg: darkMode ? 'bg-[#06080c] text-zinc-100' : 'bg-[#f3f6fa] text-slate-900',
     header: darkMode
-      ? 'bg-[#090c12]/80 border-white/[0.07] backdrop-blur-xl'
+      ? 'bg-[#090d14]/80 border-white/[0.07] backdrop-blur-xl'
       : 'bg-white/85 border-slate-200/90 backdrop-blur-xl shadow-sm',
     card: darkMode
-      ? 'bg-[#0f131a]/85 border-white/[0.07] backdrop-blur-xl shadow-xl shadow-black/25'
+      ? 'bg-[#0e131b]/85 border-white/[0.07] backdrop-blur-xl shadow-xl shadow-black/25'
       : 'bg-white/95 border-slate-200/90 backdrop-blur-xl shadow-sm',
     cardInteractive: darkMode
-      ? 'bg-[#0f131a]/85 border-white/[0.07] hover:border-[#00b6bd]/55 hover:shadow-[0_0_28px_-8px_rgba(0,182,189,0.28)]'
+      ? 'bg-[#0e131b]/85 border-white/[0.08] hover:border-[#00b6bd]/55 hover:shadow-[0_0_28px_-8px_rgba(0,182,189,0.3)]'
       : 'bg-white border-slate-200 hover:border-[#00b6bd] hover:shadow-md',
     subtle: darkMode
-      ? 'bg-[#141923]/90 border-white/[0.06]'
-      : 'bg-slate-100/85 border-slate-200/80',
+      ? 'bg-[#141b26]/90 border-white/[0.06]'
+      : 'bg-slate-100/90 border-slate-200/80',
     input: darkMode
-      ? 'bg-[#0a0d13] border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:border-[#00b6bd] focus:ring-2 focus:ring-[#00b6bd]/20'
+      ? 'bg-[#090c12] border-white/[0.1] text-zinc-100 placeholder-zinc-500 focus:border-[#00b6bd] focus:ring-2 focus:ring-[#00b6bd]/20'
       : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-[#00b6bd] focus:ring-2 focus:ring-[#00b6bd]/20',
     muted: darkMode ? 'text-zinc-400' : 'text-slate-500',
     divider: darkMode ? 'border-white/[0.07]' : 'border-slate-200',
-    chartGrid: darkMode ? '#1e2430' : '#e2e8f0',
-    chartTooltipBg: darkMode ? '#0f131a' : '#ffffff',
-    chartTooltipBorder: darkMode ? '#262f3f' : '#cbd5e1'
+    chartGrid: darkMode ? '#1c2432' : '#e2e8f0',
+    chartTooltipBg: darkMode ? '#0e131b' : '#ffffff',
+    chartTooltipBorder: darkMode ? '#263144' : '#cbd5e1'
   };
 
   const hasDacAlert = cuentasConDAC7.some((c) => c.nivel === 'red' || c.nivel === 'amber');
   const totalOrphansCount = orphanVentas.length + orphanProductos.length;
 
-  const futuristicStyles = (
+  const embeddedAnimations = (
     <style>{`
-      @keyframes vcFadeUp {
-        from { opacity: 0; transform: translateY(10px) scale(0.992); }
+      @keyframes vcEnter {
+        from { opacity: 0; transform: translateY(10px) scale(0.994); }
         to { opacity: 1; transform: translateY(0) scale(1); }
       }
       @keyframes vcShake {
@@ -1197,39 +1352,40 @@ export default function App() {
         60% { transform: translateX(-5px); }
         80% { transform: translateX(5px); }
       }
-      @keyframes vcAura {
-        0%, 100% { transform: translate(0px, 0px) scale(1); opacity: 0.45; }
-        50% { transform: translate(18px, -14px) scale(1.08); opacity: 0.7; }
+      @keyframes vcPulseGlow {
+        0%, 100% { transform: translate(0px, 0px) scale(1); opacity: 0.42; }
+        50% { transform: translate(16px, -12px) scale(1.07); opacity: 0.68; }
       }
-      .vc-animate-in {
-        animation: vcFadeUp 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      .vc-fade-up {
+        animation: vcEnter 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
       }
       .vc-shake {
         animation: vcShake 0.42s ease-in-out;
       }
-      .vc-aura-slow {
-        animation: vcAura 9s ease-in-out infinite;
+      .vc-orb {
+        animation: vcPulseGlow 9s ease-in-out infinite;
       }
-      .vc-grid-bg {
-        background-size: 36px 36px;
-        background-image: linear-gradient(to right, rgba(0, 182, 189, 0.045) 1px, transparent 1px),
-                          linear-gradient(to bottom, rgba(0, 182, 189, 0.045) 1px, transparent 1px);
+      .vc-grid {
+        background-size: 38px 38px;
+        background-image:
+          linear-gradient(to right, rgba(0, 182, 189, 0.04) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(0, 182, 189, 0.04) 1px, transparent 1px);
       }
     `}</style>
   );
 
   // ==========================================================================
-  // PORTAL DE ACCESO DE SEGURIDAD DUAL (ESTEBAN & MIGUEL)
+  // PANTALLA DE PORTADA: DOBLE ACCESO DE SEGURIDAD (ESTEBAN / MIGUEL)
   // ==========================================================================
-  if (!authenticatedAdmin) {
+  if (!currentUser) {
     return (
       <div
-        className={`min-h-screen relative overflow-hidden flex items-center justify-center p-4 transition-colors duration-300 ${theme.bg} vc-grid-bg`}
+        className={`min-h-screen relative overflow-hidden flex items-center justify-center p-4 transition-colors duration-300 ${theme.bg} vc-grid`}
       >
-        {futuristicStyles}
+        {embeddedAnimations}
 
-        <div className="pointer-events-none fixed -top-32 -left-24 w-96 h-96 rounded-full bg-[#00b6bd]/20 blur-[120px] vc-aura-slow" />
-        <div className="pointer-events-none fixed -bottom-32 -right-24 w-96 h-96 rounded-full bg-emerald-500/15 blur-[130px] vc-aura-slow" />
+        <div className="pointer-events-none fixed -top-32 -left-24 w-96 h-96 rounded-full bg-emerald-500/15 blur-[125px] vc-orb" />
+        <div className="pointer-events-none fixed -bottom-32 -right-24 w-96 h-96 rounded-full bg-[#00b6bd]/20 blur-[125px] vc-orb" />
 
         <button
           onClick={() => setDarkMode(!darkMode)}
@@ -1244,39 +1400,39 @@ export default function App() {
         </button>
 
         <div
-          className={`w-full max-w-md rounded-3xl border p-7 sm:p-9 relative z-10 vc-animate-in ${
+          className={`w-full max-w-md rounded-3xl border p-7 sm:p-9 relative z-10 vc-fade-up ${
             loginShake ? 'vc-shake' : ''
           } ${theme.card}`}
         >
           <div className="flex flex-col items-center text-center mb-7">
             <div className="relative mb-4">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#07090d] font-black text-2xl shadow-[0_0_30px_rgba(0,182,189,0.45)]">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#06080c] font-black text-2xl shadow-[0_0_30px_rgba(0,182,189,0.45)]">
                 V
               </div>
-              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#07090d] flex items-center justify-center border border-[#00b6bd]/50">
+              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#06080c] flex items-center justify-center border border-[#00b6bd]/50">
                 <Lock size={11} className="text-[#00b6bd]" />
               </span>
             </div>
 
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest bg-[#00b6bd]/10 text-[#00b6bd] border border-[#00b6bd]/25 mb-2.5">
-              <ShieldCheck size={12} /> Acceso Privado de Socios
+              <ShieldCheck size={12} /> Acceso Independiente de Socios
             </div>
 
             <h1 className="text-2xl font-extrabold tracking-tight">
-              VINTED CONTROL <span className="text-[#00b6bd]">// 50-50</span>
+              VINTED <span className="text-[#00b6bd]">CONTROL</span>
             </h1>
             <p className={`text-xs mt-1 ${theme.muted}`}>
-              Base de datos conjunta en tiempo real · Miguel & Esteban
+              Lotes propios individuales + La Caja global · Esteban & Miguel
             </p>
           </div>
 
-          {/* Selección rápida de socio */}
+          {/* Selector Rápido de Perfil */}
           <div className="grid grid-cols-2 gap-2.5 mb-5">
             {[
-              { id: 'miguel', label: 'Socio: Miguel', accent: 'cyan' },
-              { id: 'esteban', label: 'Socio: Esteban', accent: 'emerald' }
+              { id: 'esteban', label: 'Esteban', accent: 'emerald' },
+              { id: 'miguel', label: 'Miguel', accent: 'cyan' }
             ].map((p) => {
-              const selected = loginUsername.trim().toLowerCase() === p.id;
+              const active = loginUsername.trim().toLowerCase() === p.id;
               return (
                 <button
                   key={p.id}
@@ -1286,30 +1442,30 @@ export default function App() {
                     setLoginError('');
                   }}
                   className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    selected
-                      ? p.accent === 'cyan'
-                        ? 'bg-cyan-500/15 border-cyan-400 text-cyan-300 shadow-[0_0_15px_rgba(34,211,238,0.2)]'
-                        : 'bg-emerald-500/15 border-emerald-400 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
+                    active
+                      ? p.accent === 'emerald'
+                        ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                        : 'bg-cyan-500/15 border-cyan-400 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.22)]'
                       : `${theme.subtle} ${theme.muted} hover:text-current`
                   }`}
                 >
                   <UserCheck size={14} />
-                  {p.label}
+                  Cuenta {p.label}
                 </button>
               );
             })}
           </div>
 
-          <form onSubmit={handlePartnerLogin} className="space-y-4">
+          <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${theme.muted}`}>
-                Usuario de Socio
+                Usuario
               </label>
               <input
                 type="text"
                 required
                 autoComplete="username"
-                placeholder="miguel o esteban"
+                placeholder="esteban o miguel"
                 value={loginUsername}
                 onChange={(e) => {
                   setLoginUsername(e.target.value);
@@ -1321,7 +1477,7 @@ export default function App() {
 
             <div>
               <label className={`block text-[11px] font-semibold uppercase tracking-wider mb-1.5 ${theme.muted}`}>
-                Clave de Seguridad
+                Contraseña Personal
               </label>
               <div className="relative">
                 <input
@@ -1346,18 +1502,6 @@ export default function App() {
               </div>
             </div>
 
-            <label className="flex items-center justify-between text-xs cursor-pointer select-none pt-0.5">
-              <span className={`flex items-center gap-2 ${theme.muted}`}>
-                <input
-                  type="checkbox"
-                  checked={rememberDevice}
-                  onChange={(e) => setRememberDevice(e.target.checked)}
-                  className="rounded accent-[#00b6bd] w-3.5 h-3.5"
-                />
-                Recordar mi sesión en este dispositivo
-              </span>
-            </label>
-
             {loginError && (
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-medium flex items-center gap-2">
                 <AlertTriangle size={15} className="shrink-0" />
@@ -1367,10 +1511,10 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-sm tracking-wide shadow-[0_0_25px_rgba(0,182,189,0.35)] transition-all cursor-pointer flex items-center justify-center gap-2"
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-emerald-400 hover:brightness-110 text-[#06080c] font-extrabold text-sm tracking-wide shadow-[0_0_25px_rgba(0,182,189,0.35)] transition-all cursor-pointer flex items-center justify-center gap-2"
             >
               <KeyRound size={16} />
-              Entrar al Panel 50/50
+              Acceder a Mi Panel
             </button>
           </form>
 
@@ -1381,9 +1525,9 @@ export default function App() {
                   fbError ? 'bg-amber-400' : syncReady ? 'bg-emerald-400 animate-pulse' : 'bg-cyan-400'
                 }`}
               />
-              {fbError ? 'Aviso Firebase' : 'Cloud DB vinted-2422a Online'}
+              {fbError ? 'Revisa Firebase' : 'Firebase vinted-2422a Conectado'}
             </span>
-            <span>Sincronización Tiempo Real</span>
+            <span>Tiempo Real 24/7</span>
           </div>
         </div>
       </div>
@@ -1391,32 +1535,32 @@ export default function App() {
   }
 
   // ==========================================================================
-  // PANEL PRINCIPAL DESBLOQUEADO (MIGUEL / ESTEBAN)
+  // APLICACIÓN PRINCIPAL DESBLOQUEADA
   // ==========================================================================
   const navItems = [
-    { id: 'lotes', label: 'Lotes y Stock', icon: FolderKanban },
-    { id: 'dashboard', label: 'Gráficas y Caja', icon: LayoutDashboard },
+    { id: 'mis-lotes', label: 'Mis Lotes', icon: FolderKanban },
+    { id: 'caja', label: 'La Caja', icon: Wallet },
     { id: 'cuentas', label: 'Multicuentas', icon: Smartphone, alert: hasDacAlert },
     { id: 'admin', label: 'Admin y Seguridad', icon: ShieldCheck, alert: totalOrphansCount > 0 }
   ];
 
-  const isMiguelLogged = authenticatedAdmin === 'Miguel';
+  const isMiguel = currentUser === 'Miguel';
 
   return (
-    <div className={`min-h-screen relative pb-20 md:pb-10 transition-colors duration-300 ${theme.bg} vc-grid-bg`}>
-      {futuristicStyles}
+    <div className={`min-h-screen relative pb-20 md:pb-10 transition-colors duration-300 ${theme.bg} vc-grid`}>
+      {embeddedAnimations}
 
       {darkMode && (
-        <div className="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-[680px] h-40 bg-[#00b6bd]/10 blur-[110px] z-0" />
+        <div className="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-[700px] h-40 bg-[#00b6bd]/10 blur-[115px] z-0" />
       )}
 
-      {/* NOTIFICACIÓN TOAST FLOTANTE */}
+      {/* TOAST MINIMALISTA */}
       {toast && (
         <div
-          className={`fixed bottom-20 md:bottom-6 right-5 z-50 px-4 py-3 rounded-2xl border backdrop-blur-xl text-xs font-bold shadow-2xl flex items-center gap-2.5 vc-animate-in ${
+          className={`fixed bottom-20 md:bottom-6 right-5 z-50 px-4 py-3 rounded-2xl border backdrop-blur-xl text-xs font-bold shadow-2xl flex items-center gap-2.5 vc-fade-up ${
             toast.type === 'error'
               ? 'bg-rose-950/90 border-rose-500/40 text-rose-200'
-              : 'bg-[#0f131a]/95 border-[#00b6bd]/45 text-white'
+              : 'bg-[#0e131b]/95 border-[#00b6bd]/45 text-white'
           }`}
         >
           {toast.type === 'error' ? (
@@ -1428,47 +1572,50 @@ export default function App() {
         </div>
       )}
 
-      {/* CABECERA SUPERIOR STICKY */}
+      {/* BARRA SUPERIOR */}
       <header className={`sticky top-0 z-30 border-b ${theme.header}`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <button
             onClick={() => {
-              setActiveTab('lotes');
+              setActiveTab('mis-lotes');
               setSelectedLoteId(null);
             }}
             className="flex items-center gap-3 text-left cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#07090d] font-black text-base shadow-[0_0_20px_rgba(0,182,189,0.35)] group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00b6bd] to-emerald-400 flex items-center justify-center text-[#06080c] font-black text-base shadow-[0_0_20px_rgba(0,182,189,0.35)] group-hover:scale-105 transition-transform">
               V
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-sm sm:text-base tracking-tight">
-                  VINTED CONTROL <span className="text-[#00b6bd]">// 50-50</span>
+                  VINTED <span className="text-[#00b6bd]">CONTROL</span>
                 </span>
                 <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  SYNC
+                  LIVE
                 </span>
               </div>
               <p className={`text-[11px] leading-none mt-0.5 ${theme.muted}`}>
-                Base de datos compartida en vivo
+                Espacio de {currentUser} · Caja Compartida
               </p>
             </div>
           </button>
 
           {/* Navegación Desktop */}
-          <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl border border-white/[0.05] bg-black/10">
+          <nav className="hidden md:flex items-center gap-1 p-1 rounded-2xl border border-white/[0.06] bg-black/10">
             {navItems.map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    if (tab.id !== 'mis-lotes') setSelectedLoteId(null);
+                  }}
                   className={`relative flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                     active
-                      ? 'bg-[#00b6bd] text-[#07090d] shadow-[0_0_18px_rgba(0,182,189,0.4)]'
+                      ? 'bg-[#00b6bd] text-[#06080c] shadow-[0_0_18px_rgba(0,182,189,0.4)]'
                       : `${theme.muted} hover:text-current`
                   }`}
                 >
@@ -1482,26 +1629,24 @@ export default function App() {
             })}
           </nav>
 
-          {/* Insignia del Socio Autenticado + Tema + Logout */}
+          {/* Perfil Conectado + Tema + Cerrar Sesión */}
           <div className="flex items-center gap-2">
             <div
               className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${
-                isMiguelLogged
+                isMiguel
                   ? 'bg-cyan-500/10 border-cyan-400/30 text-cyan-300'
                   : 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
               }`}
-              title={`Sesión activa como ${authenticatedAdmin}`}
+              title={`Cuenta activa: ${currentUser}`}
             >
               <span
                 className={`w-5 h-5 rounded-lg flex items-center justify-center font-black text-[11px] ${
-                  isMiguelLogged
-                    ? 'bg-cyan-400 text-[#061014]'
-                    : 'bg-emerald-400 text-[#06140e]'
+                  isMiguel ? 'bg-cyan-400 text-[#041217]' : 'bg-emerald-400 text-[#04150e]'
                 }`}
               >
-                {authenticatedAdmin[0]}
+                {currentUser[0]}
               </span>
-              <span className="hidden sm:inline">{authenticatedAdmin}</span>
+              <span className="hidden sm:inline">{currentUser}</span>
             </div>
 
             <button
@@ -1517,9 +1662,9 @@ export default function App() {
             </button>
 
             <button
-              onClick={handlePartnerLogout}
+              onClick={handleLogout}
               className={`p-2 rounded-xl border transition cursor-pointer ${theme.subtle} text-rose-400 hover:bg-rose-500/10 hover:border-rose-500/40`}
-              title="Cerrar y bloquear sesión"
+              title="Cerrar sesión"
             >
               <LogOut size={16} />
             </button>
@@ -1527,7 +1672,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* ALERTA DE CONEXIÓN FIREBASE SI FALLA ALGUNA REGLA */}
+      {/* ALERTA CONEXIÓN FIREBASE */}
       {fbError && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-4 relative z-10">
           <div className="p-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
@@ -1548,146 +1693,155 @@ export default function App() {
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 relative z-10">
         {/* ==================================================================
-            PESTAÑA 1A: VISTA CONJUNTA DE LOTES CON AUTORÍA Y FILTROS
+            PESTAÑA 1A: MIS LOTES (100% INDIVIDUAL DEL SOCIO CONECTADO)
            ================================================================== */}
-        {activeTab === 'lotes' && !selectedLote && (
-          <div key="lotes-overview" className="space-y-6 vc-animate-in">
-            {/* Barra superior de resumen conjunto 50/50 */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className={`p-4 rounded-2xl border ${theme.card}`}>
-                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
-                  Lotes Conjuntos
-                </span>
-                <p className="text-2xl font-extrabold mt-1 tabular-nums">{lotes.length}</p>
-                <span className={`text-[11px] ${theme.muted}`}>
-                  {globalMetrics.stockDisponible} prendas disponibles
-                </span>
-              </div>
-              <div className={`p-4 rounded-2xl border ${theme.card}`}>
-                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
-                  Invertido Global
-                </span>
-                <p className="text-2xl font-extrabold mt-1 tabular-nums">
-                  {fmt(globalMetrics.inversionTotal)}
+        {activeTab === 'mis-lotes' && !selectedLote && (
+          <div key={`mis-lotes-${currentUser}`} className="space-y-6 vc-fade-up">
+            {/* Encabezado de Cuenta Propia */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                    Mis Lotes y Cifras Personales
+                  </h2>
+                  <PartnerBadge partner={currentUser} prefix="Cuenta 100% de" />
+                </div>
+                <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                  Aquí solo se muestran y calculan tus lotes propios. El recuento conjunto de ambos está en La Caja.
                 </p>
-                <span className={`text-[11px] ${theme.muted}`}>
-                  {fmt(globalMetrics.inversionTotal / 2)} por socio (50/50)
-                </span>
-              </div>
-              <div className={`p-4 rounded-2xl border ${theme.card}`}>
-                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
-                  Caja Ingresada Hoy
-                </span>
-                <p className="text-2xl font-extrabold mt-1 tabular-nums text-[#00b6bd]">
-                  {fmt(globalMetrics.cajaRealHoy)}
-                </p>
-                <span className={`text-[11px] ${theme.muted}`}>
-                  {globalMetrics.udsVendidas} ventas en lotes activos
-                </span>
-              </div>
-              <div className={`p-4 rounded-2xl border ${theme.card}`}>
-                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
-                  Limpio 50/50 Hoy
-                </span>
-                <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
-                  {fmt(globalMetrics.limpioBolsilloHoy / 2)}
-                </p>
-                <span className={`text-[11px] ${theme.muted}`}>Neto libre para cada socio</span>
               </div>
             </div>
 
-            {/* Crear Nuevo Espacio de Lote (Etiquetado automáticamente con el socio conectado) */}
-            <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                  <Sparkles size={14} /> Crear Nuevo Espacio de Lote Conjunto
-                </div>
-                <PartnerBadge partner={authenticatedAdmin} prefix="Se registrará como creado por" />
+            {/* 4 Tarjetas Superiores 100% Individuales (Sin dividir entre 2 ni sumar al otro socio) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className={`p-4 sm:p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Mi Inversión Total
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums">
+                  {fmt(misMetricas.inversionTotal)}
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  Prendas + mis destacados + envíos
+                </span>
               </div>
 
-              <form onSubmit={crearLote} className="flex flex-col sm:flex-row gap-3">
+              <div className={`p-4 sm:p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Mi Recolección Hoy
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-[#00b6bd]">
+                  {fmt(misMetricas.recoleccionHoy)}
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  {misMetricas.udsVendidas} uds vendidas en mis lotes
+                </span>
+              </div>
+
+              <div className={`p-4 sm:p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Mi Beneficio Neto
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
+                  {fmt(misMetricas.beneficioLimpioHoy)}
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  Esperado al 100%: {fmt(misMetricas.beneficioEsperado100)}
+                </span>
+              </div>
+
+              <div className={`p-4 sm:p-5 rounded-2xl border ${theme.card}`}>
+                <span className={`text-[11px] font-semibold uppercase tracking-wider ${theme.muted}`}>
+                  Mi Stock Disponible
+                </span>
+                <p className="text-2xl font-extrabold mt-1 tabular-nums">
+                  {misMetricas.stockDisponible}{' '}
+                  <span className={`text-sm font-semibold ${theme.muted}`}>
+                    / {misMetricas.udsCompradas}
+                  </span>
+                </p>
+                <span className={`text-[11px] ${theme.muted}`}>
+                  En {misMetricas.numLotes} lote(s) propios
+                </span>
+              </div>
+            </div>
+
+            {/* Aviso discreto si existen lotes antiguos sin campo creadoPor */}
+            {lotesSinAsignar.length > 0 && (
+              <div className="p-4 rounded-2xl border border-amber-500/35 bg-amber-500/10 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                  <AlertTriangle size={15} /> Lotes anteriores sin socio asignado ({lotesSinAsignar.length})
+                </div>
+                <div className="space-y-2">
+                  {lotesSinAsignar.map((loteAntiguo) => (
+                    <div
+                      key={loteAntiguo.id}
+                      className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${theme.subtle}`}
+                    >
+                      <span className="font-bold">{loteAntiguo.nombre}</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => asignarSocioALote(loteAntiguo, 'Esteban')}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-400/30 font-bold cursor-pointer transition"
+                        >
+                          Asignar a Esteban
+                        </button>
+                        <button
+                          onClick={() => asignarSocioALote(loteAntiguo, 'Miguel')}
+                          className="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/30 font-bold cursor-pointer transition"
+                        >
+                          Asignar a Miguel
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Crear Nuevo Lote Propio */}
+            <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                  <Sparkles size={14} /> Crear Nuevo Lote en Mi Cuenta ({currentUser})
+                </span>
+                <PartnerBadge partner={currentUser} prefix="Propietario:" />
+              </div>
+
+              <form onSubmit={crearLotePropio} className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
-                  placeholder="Ej: Lote #1 Zapatillas Running Invierno..."
+                  placeholder={`Ej: Lote #1 ${currentUser} Chaquetas / Zapatillas...`}
                   value={nuevoLoteNombre}
                   onChange={(e) => setNuevoLoteNombre(e.target.value)}
                   className={`flex-1 px-4 py-3 rounded-xl border text-sm outline-none transition ${theme.input}`}
                 />
                 <button
                   type="submit"
-                  className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-sm shadow-[0_0_20px_rgba(0,182,189,0.28)] transition-all cursor-pointer"
+                  className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#00b6bd] to-emerald-400 hover:brightness-110 text-[#06080c] font-extrabold text-sm shadow-[0_0_20px_rgba(0,182,189,0.28)] transition-all cursor-pointer"
                 >
-                  <Plus size={18} strokeWidth={2.5} /> Crear Lote y Entrar
+                  <Plus size={18} strokeWidth={2.5} /> Crear Mi Lote y Entrar
                 </button>
               </form>
             </div>
 
-            {/* Barra de Filtro por Creador del Lote */}
-            {lotes.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs font-bold">
-                  <Filter size={14} className="text-[#00b6bd]" />
-                  <span className={theme.muted}>Mostrar lotes:</span>
-                </div>
-                <div className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl border ${theme.card}`}>
-                  {[
-                    { id: 'ALL', label: 'Todos los lotes', count: loteCreatorCounts.ALL },
-                    { id: 'Miguel', label: 'Creados por Miguel', count: loteCreatorCounts.Miguel },
-                    { id: 'Esteban', label: 'Creados por Esteban', count: loteCreatorCounts.Esteban }
-                  ].map((pill) => {
-                    const active = loteCreatorFilter === pill.id;
-                    return (
-                      <button
-                        key={pill.id}
-                        onClick={() => setLoteCreatorFilter(pill.id)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
-                          active
-                            ? 'bg-[#00b6bd] text-[#07090d] shadow-sm'
-                            : `${theme.muted} hover:text-current`
-                        }`}
-                      >
-                        <span>{pill.label}</span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
-                            active ? 'bg-black/20 text-[#07090d]' : theme.subtle
-                          }`}
-                        >
-                          {pill.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Cuadrícula de Lotes */}
-            {lotes.length === 0 ? (
+            {/* Cuadrícula de Mis Lotes Propios */}
+            {misLotes.length === 0 ? (
               <div className={`p-14 rounded-3xl border text-center ${theme.card}`}>
                 <div className="w-14 h-14 rounded-2xl bg-[#00b6bd]/10 border border-[#00b6bd]/25 flex items-center justify-center mx-auto mb-4">
                   <ShoppingBag size={28} className="text-[#00b6bd]" />
                 </div>
-                <p className="font-bold text-base">Todavía no hay espacios de lote creados</p>
+                <p className="font-bold text-base">
+                  Todavía no tienes lotes creados en tu cuenta de {currentUser}
+                </p>
                 <p className={`text-xs mt-1 max-w-md mx-auto ${theme.muted}`}>
-                  Todos los lotes van a la cuenta común 50/50, e indicarán automáticamente en su tarjeta si los ha creado Miguel o Esteban.
+                  Crea arriba tu primer lote personal para llevar el control individual de tu stock, inversión y beneficio neto.
                 </p>
-              </div>
-            ) : filteredLotes.length === 0 ? (
-              <div className={`p-10 rounded-3xl border text-center ${theme.card}`}>
-                <p className="font-bold text-sm">
-                  No hay lotes registrados bajo el filtro &ldquo;Creados por {loteCreatorFilter}&rdquo;
-                </p>
-                <button
-                  onClick={() => setLoteCreatorFilter('ALL')}
-                  className="mt-3 px-4 py-2 rounded-xl bg-[#00b6bd] text-[#07090d] text-xs font-extrabold cursor-pointer"
-                >
-                  Ver todos los lotes
-                </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredLotes.map((lote) => {
-                  const m = calcularMetricas(lote.id);
+                {misLotes.map((lote) => {
+                  const m = calcularMetricasDeLotes([lote]);
                   return (
                     <div
                       key={lote.id}
@@ -1695,9 +1849,8 @@ export default function App() {
                       className={`p-5 rounded-2xl border transition-all duration-300 cursor-pointer flex flex-col justify-between gap-4 group ${theme.cardInteractive}`}
                     >
                       <div className="space-y-2.5">
-                        {/* Etiqueta superior de quién creó el lote + fecha + borrar */}
                         <div className="flex items-center justify-between gap-2">
-                          <PartnerBadge partner={lote.creadoPor} prefix="Creado por" />
+                          <PartnerBadge partner={lote.creadoPor} prefix="Lote de" />
                           <div className="flex items-center gap-1.5">
                             <span className={`text-[11px] ${theme.muted}`}>
                               {formatDateShort(lote.createdAt, lote.fechaCreacion)}
@@ -1720,30 +1873,36 @@ export default function App() {
                             {lote.nombre}
                           </h3>
                           <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                            Stock conjunto: <strong className="text-current">{m.stockDisponible}</strong> disp. de{' '}
-                            {m.udsCompradas} uds
+                            Disponible: <strong className="text-current">{m.stockDisponible}</strong> de{' '}
+                            {m.udsCompradas} uds ({m.udsVendidas} vendidas)
                           </p>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5 text-xs">
-                        <div className={`p-3 rounded-xl border ${theme.subtle}`}>
-                          <span className={theme.muted}>Invertido Lote</span>
-                          <p className="font-extrabold text-sm mt-0.5 tabular-nums">
+                      <div className="grid grid-cols-3 gap-2 text-xs">
+                        <div className={`p-2.5 rounded-xl border ${theme.subtle}`}>
+                          <span className={`text-[10px] block ${theme.muted}`}>Invertido</span>
+                          <p className="font-extrabold text-xs sm:text-sm mt-0.5 tabular-nums">
                             {fmt(m.inversionTotal)}
                           </p>
                         </div>
-                        <div className={`p-3 rounded-xl border ${theme.subtle}`}>
-                          <span className={theme.muted}>Ingresado Hoy</span>
-                          <p className="font-extrabold text-sm mt-0.5 tabular-nums text-[#00b6bd]">
-                            {fmt(m.cajaRealHoy)}
+                        <div className={`p-2.5 rounded-xl border ${theme.subtle}`}>
+                          <span className={`text-[10px] block ${theme.muted}`}>Recolectado</span>
+                          <p className="font-extrabold text-xs sm:text-sm mt-0.5 tabular-nums text-[#00b6bd]">
+                            {fmt(m.recoleccionHoy)}
+                          </p>
+                        </div>
+                        <div className={`p-2.5 rounded-xl border ${theme.subtle}`}>
+                          <span className={`text-[10px] block ${theme.muted}`}>Mi Beneficio</span>
+                          <p className="font-extrabold text-xs sm:text-sm mt-0.5 tabular-nums text-emerald-400">
+                            {fmt(m.beneficioLimpioHoy)}
                           </p>
                         </div>
                       </div>
 
                       <div>
                         <div className="flex justify-between text-xs mb-1.5">
-                          <span className={theme.muted}>Break-Even 50/50</span>
+                          <span className={theme.muted}>Recuperación inversión</span>
                           <span className="font-bold tabular-nums text-[#00b6bd]">
                             {m.porcentajeRecuperacion.toFixed(0)}%
                           </span>
@@ -1764,18 +1923,18 @@ export default function App() {
         )}
 
         {/* ==================================================================
-            PESTAÑA 1B: DENTRO DEL ESPACIO DE UN LOTE CONCRETO
+            PESTAÑA 1B: DETALLE DE UN LOTE CONCRETO (100% INDIVIDUAL)
            ================================================================== */}
-        {activeTab === 'lotes' && selectedLote && loteMetrics && (
-          <div key={`lote-${selectedLote.id}`} className="space-y-5 vc-animate-in">
-            {/* Cabecera del lote con insignia de creador y selector para reasignar autoría */}
+        {activeTab === 'mis-lotes' && selectedLote && selectedLoteMetrics && (
+          <div key={`lote-detail-${selectedLote.id}`} className="space-y-5 vc-fade-up">
+            {/* Cabecera del lote */}
             <div className={`p-4 rounded-2xl border ${theme.card} flex flex-wrap items-center justify-between gap-3`}>
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   onClick={() => setSelectedLoteId(null)}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${theme.subtle} hover:border-[#00b6bd]`}
                 >
-                  <ArrowLeft size={15} /> Volver a Lotes
+                  <ArrowLeft size={15} /> Volver a Mis Lotes
                 </button>
 
                 <div>
@@ -1784,96 +1943,117 @@ export default function App() {
                       {selectedLote.nombre}
                     </h2>
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#00b6bd]/15 text-[#00b6bd] border border-[#00b6bd]/30">
-                      {loteMetrics.stockDisponible} disp.
+                      {selectedLoteMetrics.stockDisponible} disp.
                     </span>
                   </div>
                   <p className={`text-[11px] mt-0.5 ${theme.muted}`}>
-                    Contabilidad conjunta 50/50 · Creado el{' '}
+                    Contabilidad 100% individual · Creado el{' '}
                     {formatDateShort(selectedLote.createdAt, selectedLote.fechaCreacion)}
                   </p>
                 </div>
               </div>
 
-              {/* Autoría visible + selector rápido por si quieren cambiar/asignar Miguel o Esteban */}
               <div className="flex flex-wrap items-center gap-2">
-                <PartnerBadge partner={selectedLote.creadoPor} prefix="Lote creado por" />
+                <PartnerBadge partner={selectedLote.creadoPor} prefix="Propietario:" />
                 <select
                   value={selectedLote.creadoPor || ''}
-                  onChange={(e) => cambiarCreadorLote(e.target.value)}
+                  onChange={(e) => asignarSocioALote(selectedLote, e.target.value)}
                   className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold outline-none cursor-pointer ${theme.input}`}
-                  title="Asignar o cambiar quién creó este lote"
+                  title="Reasignar propietario del lote"
                 >
                   <option value="" disabled>
-                    Asignar socio...
+                    Asignar propietario...
                   </option>
-                  <option value="Miguel">Autor: Miguel</option>
-                  <option value="Esteban">Autor: Esteban</option>
+                  <option value="Esteban">Mover a cuenta: Esteban</option>
+                  <option value="Miguel">Mover a cuenta: Miguel</option>
                 </select>
               </div>
             </div>
 
-            {/* 3 Tarjetas Superiores del Lote */}
+            {/* 3 Bloques Superiores 100% Individuales del Dueño del Lote */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* 1. Inversión y Caja */}
+              {/* 1. Inversión a Recuperar y Caja */}
               <div className={`p-5 rounded-2xl border ${theme.card} space-y-2.5`}>
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                  Inversión y Caja del Lote
+                  Inversión y Recolección del Lote
                 </span>
                 <div className="flex justify-between text-xs">
-                  <span className={theme.muted}>Coste Prendas ({loteMetrics.udsCompradas} uds):</span>
-                  <span className="font-bold tabular-nums">{fmt(loteMetrics.costePrendas)}</span>
+                  <span className={theme.muted}>
+                    Coste Prendas ({selectedLoteMetrics.udsCompradas} uds):
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {fmt(selectedLoteMetrics.costePrendas)}
+                  </span>
                 </div>
                 <div className="flex justify-between text-xs">
-                  <span className={theme.muted}>Destacados + Envío Lote:</span>
+                  <span className={theme.muted}>Gasto Destacados + Envío:</span>
                   <span className="font-bold tabular-nums">
-                    {fmt(loteMetrics.totalDestacados + loteMetrics.totalEnvio)}
+                    {fmt(selectedLoteMetrics.totalDestacados + selectedLoteMetrics.totalEnvio)}
                   </span>
                 </div>
                 <div className={`flex justify-between text-sm font-extrabold pt-2 border-t ${theme.divider}`}>
-                  <span>Inversión Total (Reinvertir):</span>
-                  <span className="tabular-nums">{fmt(loteMetrics.inversionTotal)}</span>
+                  <span>Inversión Total a Recuperar:</span>
+                  <span className="tabular-nums">{fmt(selectedLoteMetrics.inversionTotal)}</span>
                 </div>
                 <div className="flex justify-between text-sm font-extrabold text-[#00b6bd]">
-                  <span>Caja Real Hoy ({loteMetrics.udsVendidas} vend.):</span>
-                  <span className="tabular-nums">{fmt(loteMetrics.cajaRealHoy)}</span>
+                  <span>Caja Ingresada Hoy ({selectedLoteMetrics.udsVendidas} vend.):</span>
+                  <span className="tabular-nums">{fmt(selectedLoteMetrics.recoleccionHoy)}</span>
                 </div>
               </div>
 
-              {/* 2. Reparto Exacto 50/50 Conjunto */}
-              <div className={`p-5 rounded-2xl border ${theme.card} space-y-2.5`}>
-                <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                  Reparto Conjunto 50 / 50
-                </span>
-                <div className="flex justify-between text-xs">
-                  <span className={theme.muted}>Guardar Reinversión (50% c/u):</span>
-                  <span className="font-bold tabular-nums">
-                    {fmt(loteMetrics.inversionTotal / 2)} c/u
+              {/* 2. Beneficio Limpio 100% Propio + Progreso */}
+              <div className={`p-5 rounded-2xl border ${theme.card} space-y-2.5 flex flex-col justify-between`}>
+                <div className="space-y-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                    Rentabilidad 100% Propia ({selectedLote.creadoPor || currentUser})
                   </span>
+                  <div className="flex justify-between text-xs">
+                    <span className={theme.muted}>Facturación Esperada (100% stock):</span>
+                    <span className="font-bold tabular-nums">
+                      {fmt(selectedLoteMetrics.facturacionEsperada)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className={theme.muted}>Beneficio Esperado al 100%:</span>
+                    <span className="font-bold tabular-nums">
+                      {fmt(selectedLoteMetrics.beneficioEsperado100)}
+                    </span>
+                  </div>
+                  <div
+                    className={`flex justify-between text-sm font-extrabold pt-2 border-t ${theme.divider} text-emerald-400`}
+                  >
+                    <span>Beneficio Limpio Propio Hoy:</span>
+                    <span className="tabular-nums">
+                      {fmt(selectedLoteMetrics.beneficioLimpioHoy)}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between text-xs">
-                  <span className={theme.muted}>Beneficio Esperado (100% vendido):</span>
-                  <span className="font-bold tabular-nums">
-                    {fmt(loteMetrics.beneficioNetoEsperado / 2)} c/u
-                  </span>
+
+                <div className="pt-1">
+                  <div className="flex justify-between text-[11px] mb-1">
+                    <span className={theme.muted}>
+                      {selectedLoteMetrics.faltaRecuperar > 0
+                        ? `Faltan ${fmt(selectedLoteMetrics.faltaRecuperar)} para cubrir inversión`
+                        : '¡Inversión 100% recuperada!'}
+                    </span>
+                    <span className="font-bold text-[#00b6bd] tabular-nums">
+                      {selectedLoteMetrics.porcentajeRecuperacion.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-zinc-800/80 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#00b6bd] to-emerald-400 transition-all duration-700"
+                      style={{ width: `${selectedLoteMetrics.porcentajeRecuperacion}%` }}
+                    />
+                  </div>
                 </div>
-                <div
-                  className={`flex justify-between text-sm font-extrabold pt-2 border-t ${theme.divider} text-emerald-400`}
-                >
-                  <span>Limpio al Bolsillo Hoy:</span>
-                  <span className="tabular-nums">{fmt(loteMetrics.limpioBolsilloHoy / 2)} c/u</span>
-                </div>
-                <p className={`text-[11px] leading-relaxed ${theme.muted}`}>
-                  {loteMetrics.faltaParaCubrir > 0
-                    ? `Faltan ${fmt(loteMetrics.faltaParaCubrir)} para recuperar el 100% de lo invertido en este lote.`
-                    : '¡Inversión 100% cubierta! Cada venta nueva entra limpia 50/50.'}
-                </p>
               </div>
 
-              {/* 3. Apartado General de Destacados y Envío */}
+              {/* 3. Edición Gasto General de Destacados y Envío */}
               <div className={`p-5 rounded-2xl border ${theme.card} space-y-3`}>
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                    <Sparkles size={14} /> Gasto General en Destacar y Envío
+                    <Sparkles size={14} /> Gasto General Destacados y Envío
                   </span>
                   {gastosSavedBadge && (
                     <span className="text-[11px] font-bold text-emerald-400">Guardado ✓</span>
@@ -1910,14 +2090,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={guardarGastosLote}
-                  className="w-full py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#07090d] font-extrabold text-xs transition cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#06080c] font-extrabold text-xs transition cursor-pointer"
                 >
-                  Guardar Gastos del Lote
+                  Guardar Gastos de este Lote
                 </button>
               </div>
             </div>
 
-            {/* Barra Rápida para Añadir Producto */}
+            {/* Formulario Rápido para Subir Producto */}
             <form
               onSubmit={agregarProducto}
               className={`p-4 sm:p-5 rounded-2xl border ${theme.card} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end`}
@@ -1947,7 +2127,7 @@ export default function App() {
                 <input
                   type="text"
                   required
-                  placeholder="Ej: Nike Vomero 18 / Hoka Clifton..."
+                  placeholder="Ej: Nike Vomero 18 / Sudadera Stüssy..."
                   value={prodForm.nombre}
                   onChange={(e) => setProdForm({ ...prodForm, nombre: e.target.value })}
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
@@ -1973,7 +2153,7 @@ export default function App() {
 
               <div className="lg:col-span-2">
                 <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
-                  Coste Ud. (€) *
+                  Compra Ud. (€) *
                 </label>
                 <input
                   type="number"
@@ -1996,7 +2176,7 @@ export default function App() {
                   step="0.01"
                   min="0"
                   required
-                  placeholder="80,00"
+                  placeholder="65,00"
                   value={prodForm.precioVenta}
                   onChange={(e) => setProdForm({ ...prodForm, precioVenta: e.target.value })}
                   className={`w-full px-3 py-2.5 rounded-xl border text-sm outline-none ${theme.input}`}
@@ -2006,14 +2186,14 @@ export default function App() {
               <div className="lg:col-span-1">
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] hover:brightness-110 text-[#07090d] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 cursor-pointer transition"
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#00b6bd] to-emerald-400 hover:brightness-110 text-[#06080c] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1 cursor-pointer transition"
                 >
                   <Plus size={16} strokeWidth={2.5} /> Añadir
                 </button>
               </div>
             </form>
 
-            {/* Tabla Compacta Estilo Excel Pro */}
+            {/* Tabla Compacta Tipo Excel Mejorado */}
             <div className={`rounded-2xl border ${theme.card} overflow-hidden`}>
               <div className={`p-3.5 border-b ${theme.divider} flex flex-wrap items-center justify-between gap-2`}>
                 <div className="relative flex-1 max-w-xs">
@@ -2023,14 +2203,14 @@ export default function App() {
                   />
                   <input
                     type="text"
-                    placeholder="Filtrar prenda en este lote..."
+                    placeholder="Buscar artículo en este lote..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none ${theme.input}`}
                   />
                 </div>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
-                  {activeProductos.filter((p) => p.loteId === selectedLote.id).length} modelos en stock
+                  {activeProductos.filter((p) => p.loteId === selectedLote.id).length} modelos registrados
                 </span>
               </div>
 
@@ -2089,18 +2269,7 @@ export default function App() {
                                     Foto
                                   </div>
                                 )}
-                                <div>
-                                  <p className="font-bold text-sm leading-tight">{prod.nombre}</p>
-                                  {prod.creadoPor && (
-                                    <div className="mt-1">
-                                      <PartnerBadge
-                                        partner={prod.creadoPor}
-                                        prefix="+ por"
-                                        compact
-                                      />
-                                    </div>
-                                  )}
-                                </div>
+                                <span className="font-bold text-sm leading-tight">{prod.nombre}</span>
                               </div>
                             </td>
                             <td className="py-3 px-3 text-right tabular-nums">
@@ -2145,7 +2314,7 @@ export default function App() {
                                   onClick={() => abrirModalVenta(prod)}
                                   className={`px-3.5 py-1.5 rounded-xl font-extrabold text-xs transition cursor-pointer ${
                                     disp > 0
-                                      ? 'bg-[#00b6bd] hover:bg-[#00a0a6] text-[#07090d] shadow-sm'
+                                      ? 'bg-[#00b6bd] hover:bg-[#00a0a6] text-[#06080c] shadow-sm'
                                       : 'bg-zinc-800/60 text-zinc-500 cursor-not-allowed'
                                   }`}
                                 >
@@ -2175,7 +2344,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Historial de Ventas Cerradas en este Lote */}
+            {/* Historial de Ventas del Lote con botón Anular */}
             {activeVentas.filter((v) => v.loteId === selectedLote.id).length > 0 && (
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
@@ -2194,11 +2363,6 @@ export default function App() {
                           <span className={`px-2 py-0.5 rounded-md border ${theme.divider} ${theme.muted}`}>
                             {v.cuentaNombre}
                           </span>
-                          <PartnerBadge
-                            partner={v.creadoPor || v.admin}
-                            prefix="Registrada por"
-                            compact
-                          />
                           <span className={theme.muted}>· {v.fechaHora}</span>
                         </div>
                         <div className="flex items-center gap-3">
@@ -2221,210 +2385,340 @@ export default function App() {
         )}
 
         {/* ==================================================================
-            PESTAÑA 2: GRÁFICAS Y CAJA GLOBAL (SIN VENTAS HUÉRFANAS)
+            PESTAÑA 2: LA CAJA (RECOLECCIÓN TOTAL + COMPARATIVA SOCIOS + EVOLUCIÓN)
            ================================================================== */}
-        {activeTab === 'dashboard' && (
-          <div key="dashboard-tab" className="space-y-6 vc-animate-in">
+        {activeTab === 'caja' && (
+          <div key="caja-global" className="space-y-6 vc-fade-up">
+            {/* BLOQUE 1: KPIs de Recolección Total Global (Esteban + Miguel) */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg sm:text-xl font-extrabold tracking-tight flex items-center gap-2">
+                  <Wallet size={20} className="text-[#00b6bd]" /> La Caja · Recolección Total Conjunta
+                </h2>
+                <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                  Suma global acumulada de todos los lotes activos de Esteban y Miguel, desglose individual y evolución temporal.
+                </p>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
-                  Inversión Total Acumulada
+                  Inversión Total Conjunta
                 </span>
                 <p className="text-2xl font-extrabold mt-1 tabular-nums">
-                  {fmt(globalMetrics.inversionTotal)}
+                  {fmt(metricasGlobalesCaja.inversionTotal)}
                 </p>
                 <span className={`text-[11px] ${theme.muted}`}>
-                  Prendas + Destacados + Envíos
+                  Suma de los {metricasGlobalesCaja.numLotes} lotes activos
                 </span>
               </div>
 
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
-                  Caja Real Ingresada
+                  Recolección Total en Caja
                 </span>
                 <p className="text-2xl font-extrabold mt-1 tabular-nums text-[#00b6bd]">
-                  {fmt(globalMetrics.cajaRealHoy)}
+                  {fmt(metricasGlobalesCaja.recoleccionHoy)}
                 </p>
                 <span className={`text-[11px] ${theme.muted}`}>
-                  {globalMetrics.udsVendidas} de {globalMetrics.udsCompradas} uds vendidas
+                  Ingresado total entre ambos socios
                 </span>
               </div>
 
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
-                  Limpio al Bolsillo Total
+                  Beneficio Limpio Global
                 </span>
                 <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
-                  {fmt(globalMetrics.limpioBolsilloHoy)}
+                  {fmt(metricasGlobalesCaja.beneficioLimpioHoy)}
                 </p>
                 <span className={`text-[11px] ${theme.muted}`}>
-                  Esperado al 100%: {fmt(globalMetrics.beneficioNetoEsperado)}
+                  Esperado al 100%: {fmt(metricasGlobalesCaja.beneficioEsperado100)}
                 </span>
               </div>
 
               <div className={`p-5 rounded-2xl border ${theme.card}`}>
                 <span className={`text-xs font-semibold ${theme.muted}`}>
-                  50% Esteban · 50% Miguel
+                  Stock Total Conjunto
                 </span>
-                <p className="text-2xl font-extrabold mt-1 tabular-nums text-emerald-400">
-                  {fmt(globalMetrics.limpioBolsilloHoy / 2)}
+                <p className="text-2xl font-extrabold mt-1 tabular-nums">
+                  {metricasGlobalesCaja.udsVendidas}{' '}
+                  <span className={`text-sm font-semibold ${theme.muted}`}>
+                    / {metricasGlobalesCaja.udsCompradas} vend.
+                  </span>
                 </p>
                 <span className={`text-[11px] ${theme.muted}`}>
-                  Beneficio libre por socio hoy
+                  {metricasGlobalesCaja.stockDisponible} prendas aún disponibles
                 </span>
               </div>
             </div>
 
-            {/* Barra Global Animada de Recuperación Break-Even */}
-            <div className={`p-6 rounded-2xl border ${theme.card} space-y-3`}>
+            {/* Barra Global de Break-Even en La Caja */}
+            <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card} space-y-2.5`}>
               <div className="flex flex-wrap justify-between items-center gap-2">
-                <div>
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
-                    <TrendingUp size={15} /> Punto de Equilibrio Global (Break-Even)
-                  </span>
-                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Progreso de caja real conjunta frente a toda la inversión acumulada de los lotes activos
-                  </p>
-                </div>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                  <TrendingUp size={15} /> Break-Even Global de La Caja (Esteban + Miguel)
+                </span>
                 <span className="text-sm font-extrabold tabular-nums">
-                  {fmt(globalMetrics.cajaRealHoy)} / {fmt(globalMetrics.inversionTotal)} (
+                  {fmt(metricasGlobalesCaja.recoleccionHoy)} / {fmt(metricasGlobalesCaja.inversionTotal)} (
                   <span className="text-[#00b6bd]">
-                    {globalMetrics.porcentajeRecuperacion.toFixed(1)}%
+                    {metricasGlobalesCaja.porcentajeRecuperacion.toFixed(1)}%
                   </span>
                   )
                 </span>
               </div>
-
-              <div className="w-full h-3.5 rounded-full bg-zinc-800/80 overflow-hidden p-0.5">
+              <div className="w-full h-3 rounded-full bg-zinc-800/80 overflow-hidden p-0.5">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-[#00b6bd] to-emerald-400 transition-all duration-700 ease-out"
-                  style={{ width: `${globalMetrics.porcentajeRecuperacion}%` }}
+                  style={{ width: `${metricasGlobalesCaja.porcentajeRecuperacion}%` }}
                 />
               </div>
             </div>
 
-            {/* Gráficas: Evolución Temporal + Top Productos */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div className={`p-5 rounded-2xl border ${theme.card}`}>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-4">
-                  Evolución de Ingresos y Margen
-                </h3>
-                <div className="h-64">
-                  {chartEvolucion.length === 0 ? (
-                    <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
-                      Registra una venta en un lote activo para visualizar la curva temporal.
-                    </div>
-                  ) : (
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={chartEvolucion}>
-                        <defs>
-                          <linearGradient id="gradCyan" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#00b6bd" stopOpacity={0.38} />
-                            <stop offset="95%" stopColor="#00b6bd" stopOpacity={0} />
-                          </linearGradient>
-                          <linearGradient id="gradEmerald" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
-                            <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
-                        <XAxis dataKey="fecha" stroke="#71717a" fontSize={11} />
-                        <YAxis stroke="#71717a" fontSize={11} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: theme.chartTooltipBg,
-                            borderColor: theme.chartTooltipBorder,
-                            borderRadius: '12px',
-                            fontSize: '12px'
-                          }}
-                        />
-                        <Area
-                          type="monotone"
-                          dataKey="ingresos"
-                          name="Ingresos (€)"
-                          stroke="#00b6bd"
-                          strokeWidth={2.5}
-                          fill="url(#gradCyan)"
-                        />
-                        <Area
-                          type="monotone"
-                          dataKey="beneficio"
-                          name="Margen (€)"
-                          stroke="#10b981"
-                          strokeWidth={2.5}
-                          fill="url(#gradEmerald)"
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  )}
-                </div>
-              </div>
+            {/* BLOQUE 2: Recuento Detallado por Socio (2 Tarjetas Grandes Lado a Lado) */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                <Users size={15} /> Recuento Individual por Socio en La Caja
+              </h3>
 
-              <div className={`p-5 rounded-2xl border ${theme.card}`}>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-4">
-                  Ranking de Artículos TOP
-                </h3>
-                <div className="h-64">
-                  {chartTopProductos.length === 0 ? (
-                    <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
-                      Todavía no hay ventas por modelo para mostrar el ranking.
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Tarjeta Cuenta de Esteban (Acento Esmeralda) */}
+                <div className={`p-6 rounded-3xl border ${theme.card} relative overflow-hidden space-y-4`}>
+                  <div className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full bg-emerald-500/15 blur-2xl" />
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-emerald-400 text-[#04150e] font-black text-lg flex items-center justify-center shadow-[0_0_20px_rgba(16,185,129,0.35)]">
+                        E
+                      </div>
+                      <div>
+                        <h4 className="font-extrabold text-base text-emerald-400">
+                          Cuenta de Esteban
+                        </h4>
+                        <p className={`text-xs ${theme.muted}`}>
+                          {metricasEsteban.numLotes} lote(s) · {metricasEsteban.stockDisponible} disp. /{' '}
+                          {metricasEsteban.udsVendidas} vendidas
+                        </p>
+                      </div>
                     </div>
-                  ) : (
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartTopProductos}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
-                        <XAxis dataKey="nombre" stroke="#71717a" fontSize={11} />
-                        <YAxis stroke="#71717a" fontSize={11} />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: theme.chartTooltipBg,
-                            borderColor: theme.chartTooltipBorder,
-                            borderRadius: '12px',
-                            fontSize: '12px'
-                          }}
-                        />
-                        <Bar
-                          dataKey="ingresos"
-                          name="Facturado (€)"
-                          fill="#00b6bd"
-                          radius={[6, 6, 0, 0]}
-                        />
-                        <Bar
-                          dataKey="beneficio"
-                          name="Margen (€)"
-                          fill="#10b981"
-                          radius={[6, 6, 0, 0]}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  )}
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 tabular-nums">
+                      {metricasEsteban.porcentajeRecuperacion.toFixed(0)}% recup.
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className={`p-3 rounded-2xl border ${theme.subtle}`}>
+                      <span className={`text-[11px] block ${theme.muted}`}>Total Invertido</span>
+                      <p className="font-extrabold text-sm sm:text-base mt-0.5 tabular-nums">
+                        {fmt(metricasEsteban.inversionTotal)}
+                      </p>
+                    </div>
+                    <div className={`p-3 rounded-2xl border ${theme.subtle}`}>
+                      <span className={`text-[11px] block ${theme.muted}`}>Recolectado</span>
+                      <p className="font-extrabold text-sm sm:text-base mt-0.5 tabular-nums text-[#00b6bd]">
+                        {fmt(metricasEsteban.recoleccionHoy)}
+                      </p>
+                    </div>
+                    <div className={`p-3 rounded-2xl border ${theme.subtle}`}>
+                      <span className={`text-[11px] block ${theme.muted}`}>Beneficio Neto</span>
+                      <p className="font-extrabold text-sm sm:text-base mt-0.5 tabular-nums text-emerald-400">
+                        {fmt(metricasEsteban.beneficioLimpioHoy)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className={theme.muted}>
+                        Beneficio esperado al 100% stock:{' '}
+                        <strong className="text-current">
+                          {fmt(metricasEsteban.beneficioEsperado100)}
+                        </strong>
+                      </span>
+                      <span className="font-bold text-emerald-400 tabular-nums">
+                        {metricasEsteban.faltaRecuperar > 0
+                          ? `Faltan ${fmt(metricasEsteban.faltaRecuperar)}`
+                          : 'Rentable ✓'}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-zinc-800/80 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-all duration-700"
+                        style={{ width: `${metricasEsteban.porcentajeRecuperacion}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tarjeta Cuenta de Miguel (Acento Cian) */}
+                <div className={`p-6 rounded-3xl border ${theme.card} relative overflow-hidden space-y-4`}>
+                  <div className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full bg-cyan-500/15 blur-2xl" />
+
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-cyan-400 text-[#041217] font-black text-lg flex items-center justify-center shadow-[0_0_20px_rgba(34,211,238,0.35)]">
+                        M
+                      </div>
+                      <div>
+                        <h4 className="font-extrabold text-base text-cyan-400">
+                          Cuenta de Miguel
+                        </h4>
+                        <p className={`text-xs ${theme.muted}`}>
+                          {metricasMiguel.numLotes} lote(s) · {metricasMiguel.stockDisponible} disp. /{' '}
+                          {metricasMiguel.udsVendidas} vendidas
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 tabular-nums">
+                      {metricasMiguel.porcentajeRecuperacion.toFixed(0)}% recup.
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className={`p-3 rounded-2xl border ${theme.subtle}`}>
+                      <span className={`text-[11px] block ${theme.muted}`}>Total Invertido</span>
+                      <p className="font-extrabold text-sm sm:text-base mt-0.5 tabular-nums">
+                        {fmt(metricasMiguel.inversionTotal)}
+                      </p>
+                    </div>
+                    <div className={`p-3 rounded-2xl border ${theme.subtle}`}>
+                      <span className={`text-[11px] block ${theme.muted}`}>Recolectado</span>
+                      <p className="font-extrabold text-sm sm:text-base mt-0.5 tabular-nums text-cyan-400">
+                        {fmt(metricasMiguel.recoleccionHoy)}
+                      </p>
+                    </div>
+                    <div className={`p-3 rounded-2xl border ${theme.subtle}`}>
+                      <span className={`text-[11px] block ${theme.muted}`}>Beneficio Neto</span>
+                      <p className="font-extrabold text-sm sm:text-base mt-0.5 tabular-nums text-emerald-400">
+                        {fmt(metricasMiguel.beneficioLimpioHoy)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className={theme.muted}>
+                        Beneficio esperado al 100% stock:{' '}
+                        <strong className="text-current">
+                          {fmt(metricasMiguel.beneficioEsperado100)}
+                        </strong>
+                      </span>
+                      <span className="font-bold text-cyan-400 tabular-nums">
+                        {metricasMiguel.faltaRecuperar > 0
+                          ? `Faltan ${fmt(metricasMiguel.faltaRecuperar)}`
+                          : 'Rentable ✓'}
+                      </span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-zinc-800/80 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-cyan-400 transition-all duration-700"
+                        style={{ width: `${metricasMiguel.porcentajeRecuperacion}%` }}
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Carga DAC7 por Multicuenta */}
-            <div className={`p-5 rounded-2xl border ${theme.card}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            {/* BLOQUE 3: Evolución Temporal Interactiva (Semanal | Mensual | Anual) + Top Artículos */}
+            <div className={`p-5 sm:p-6 rounded-3xl border ${theme.card} space-y-5`}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                    Carga Fiscal DAC7 por Multicuenta Activa
-                  </h3>
-                  <p className={`text-xs ${theme.muted}`}>
-                    Comparativa de facturación acumulada frente al tope anual de 2.000 € / 30 ventas
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                    <Calendar size={15} /> Evolución de Recolección y Margen
+                  </span>
+                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                    Periodo seleccionado: <strong className="text-current">{evolucionDataObj.tituloRango}</strong>
                   </p>
+                </div>
+
+                {/* Selector Semanal | Mensual | Anual */}
+                <div className={`flex items-center gap-1 p-1 rounded-2xl border ${theme.subtle}`}>
+                  {[
+                    { id: 'semanal', label: 'Semanal' },
+                    { id: 'mensual', label: 'Mensual' },
+                    { id: 'anual', label: 'Anual' }
+                  ].map((opt) => {
+                    const active = evolucionPeriodo === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => setEvolucionPeriodo(opt.id)}
+                        className={`px-4 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#00b6bd] text-[#06080c] shadow-[0_0_14px_rgba(0,182,189,0.35)]'
+                            : `${theme.muted} hover:text-current`
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="h-56">
-                {chartDAC7.length === 0 ? (
-                  <div className={`h-full flex items-center justify-center text-xs ${theme.muted}`}>
-                    Añade cuentas en la pestaña Multicuentas para visualizar su carga DAC7.
+              {/* 3 Indicadores Rápidos del Periodo Seleccionado */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className={`p-3.5 rounded-2xl border ${theme.subtle} flex items-center justify-between`}>
+                  <div>
+                    <span className={`text-[11px] font-semibold ${theme.muted}`}>
+                      Recolección ({evolucionPeriodo})
+                    </span>
+                    <p className="text-lg font-extrabold text-[#00b6bd] tabular-nums mt-0.5">
+                      {fmt(evolucionDataObj.recoleccionPeriodo)}
+                    </p>
                   </div>
-                ) : (
+                  <Wallet size={20} className="text-[#00b6bd] opacity-75" />
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border ${theme.subtle} flex items-center justify-between`}>
+                  <div>
+                    <span className={`text-[11px] font-semibold ${theme.muted}`}>
+                      Margen Bruto ({evolucionPeriodo})
+                    </span>
+                    <p className="text-lg font-extrabold text-emerald-400 tabular-nums mt-0.5">
+                      {fmt(evolucionDataObj.beneficioPeriodo)}
+                    </p>
+                  </div>
+                  <TrendingUp size={20} className="text-emerald-400 opacity-75" />
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border ${theme.subtle} flex items-center justify-between`}>
+                  <div>
+                    <span className={`text-[11px] font-semibold ${theme.muted}`}>
+                      Nº de Ventas en el Rango
+                    </span>
+                    <p className="text-lg font-extrabold tabular-nums mt-0.5">
+                      {evolucionDataObj.ventasPeriodo} venta(s)
+                    </p>
+                  </div>
+                  <Award size={20} className="text-amber-400 opacity-75" />
+                </div>
+              </div>
+
+              {/* Gráficas Lado a Lado: Evolución Dinámica + Ranking Top Artículos */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-1">
+                <div className="lg:col-span-2 h-72">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartDAC7}>
+                    <AreaChart data={evolucionDataObj.puntos}>
+                      <defs>
+                        <linearGradient id="cajaCyan" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#00b6bd" stopOpacity={0.38} />
+                          <stop offset="95%" stopColor="#00b6bd" stopOpacity={0} />
+                        </linearGradient>
+                        <linearGradient id="cajaEmerald" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                          <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
-                      <XAxis dataKey="cuenta" stroke="#71717a" fontSize={11} />
+                      <XAxis
+                        dataKey="etiqueta"
+                        stroke="#71717a"
+                        fontSize={11}
+                        interval={evolucionPeriodo === 'mensual' ? 4 : 0}
+                      />
                       <YAxis stroke="#71717a" fontSize={11} />
                       <Tooltip
                         contentStyle={{
@@ -2433,47 +2727,183 @@ export default function App() {
                           borderRadius: '12px',
                           fontSize: '12px'
                         }}
-                        formatter={(val, _name, item) => [
-                          `${fmt(val)} (${item.payload.ventas} ventas)`,
-                          'Acumulado'
-                        ]}
+                        formatter={(value, name) => [fmt(value), name]}
                       />
-                      <Bar dataKey="facturado" radius={[8, 8, 0, 0]}>
-                        {chartDAC7.map((entry, index) => (
-                          <Cell
-                            key={`cell-${index}`}
-                            fill={
-                              entry.nivel === 'red'
-                                ? '#f43f5e'
-                                : entry.nivel === 'amber'
-                                ? '#f59e0b'
-                                : entry.nivel === 'pro'
-                                ? '#00b6bd'
-                                : '#10b981'
-                            }
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
+                      <Area
+                        type="monotone"
+                        dataKey="recoleccion"
+                        name="Recolectado"
+                        stroke="#00b6bd"
+                        strokeWidth={2.5}
+                        fill="url(#cajaCyan)"
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="beneficio"
+                        name="Margen Bruto"
+                        stroke="#10b981"
+                        strokeWidth={2.5}
+                        fill="url(#cajaEmerald)"
+                      />
+                    </AreaChart>
                   </ResponsiveContainer>
-                )}
+                </div>
+
+                <div className={`p-4 rounded-2xl border ${theme.subtle} flex flex-col`}>
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
+                    Top Artículos Más Vendidos
+                  </h4>
+                  <div className="flex-1 min-h-[220px]">
+                    {chartTopProductos.length === 0 ? (
+                      <div className={`h-full flex items-center justify-center text-center text-xs px-3 ${theme.muted}`}>
+                        Registra ventas en los lotes para ver el ranking de modelos más rentables.
+                      </div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={chartTopProductos}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
+                          <XAxis dataKey="nombre" stroke="#71717a" fontSize={10} />
+                          <YAxis stroke="#71717a" fontSize={10} />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: theme.chartTooltipBg,
+                              borderColor: theme.chartTooltipBorder,
+                              borderRadius: '12px',
+                              fontSize: '12px'
+                            }}
+                            formatter={(val, name) => [fmt(val), name]}
+                          />
+                          <Bar
+                            dataKey="ingresos"
+                            name="Recolectado"
+                            fill="#00b6bd"
+                            radius={[6, 6, 0, 0]}
+                          />
+                          <Bar
+                            dataKey="beneficio"
+                            name="Margen"
+                            fill="#10b981"
+                            radius={[6, 6, 0, 0]}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* BLOQUE 4: Tabla Resumen de Recuento de Todos los Lotes en La Caja */}
+            <div className={`rounded-3xl border ${theme.card} overflow-hidden`}>
+              <div className={`p-5 border-b ${theme.divider} flex flex-wrap items-center justify-between gap-2`}>
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
+                    <Layers size={15} /> Recuento General de Todos los Lotes ({lotes.length})
+                  </h3>
+                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                    Desglose lote por lote de inversión, recolección y beneficio neto de cada socio.
+                  </p>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className={`uppercase border-b ${theme.divider} ${theme.muted}`}>
+                    <tr>
+                      <th className="py-3.5 px-4">Nombre del Lote</th>
+                      <th className="py-3.5 px-3">Socio Propietario</th>
+                      <th className="py-3.5 px-3 text-center">Unidades (Vend. / Total)</th>
+                      <th className="py-3.5 px-3 text-right">Total Invertido</th>
+                      <th className="py-3.5 px-3 text-right">Total Recolectado</th>
+                      <th className="py-3.5 px-4 text-right">Beneficio Neto Lote</th>
+                    </tr>
+                  </thead>
+                  <tbody className={`divide-y ${darkMode ? 'divide-white/[0.05]' : 'divide-slate-200'}`}>
+                    {lotes.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className={`py-8 text-center ${theme.muted}`}>
+                          Todavía no hay lotes registrados en el sistema.
+                        </td>
+                      </tr>
+                    ) : (
+                      lotes.map((l) => {
+                        const m = calcularMetricasDeLotes([l]);
+                        return (
+                          <tr key={l.id} className="hover:bg-[#00b6bd]/[0.05] transition-colors">
+                            <td className="py-3.5 px-4">
+                              <p className="font-extrabold text-sm">{l.nombre}</p>
+                              <span className={`text-[11px] ${theme.muted}`}>
+                                {formatDateShort(l.createdAt, l.fechaCreacion)}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <PartnerBadge partner={l.creadoPor} />
+                            </td>
+                            <td className="py-3.5 px-3 text-center tabular-nums">
+                              <span className="font-bold">{m.udsVendidas}</span> / {m.udsCompradas}{' '}
+                              <span className={`text-[11px] ${theme.muted}`}>
+                                ({m.stockDisponible} disp.)
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-3 text-right font-semibold tabular-nums">
+                              {fmt(m.inversionTotal)}
+                            </td>
+                            <td className="py-3.5 px-3 text-right font-bold tabular-nums text-[#00b6bd]">
+                              {fmt(m.recoleccionHoy)}
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-extrabold tabular-nums">
+                              <span className="text-emerald-400">
+                                {fmt(m.beneficioLimpioHoy)}
+                              </span>
+                              {m.faltaRecuperar > 0 && (
+                                <span className={`block text-[10px] font-normal ${theme.muted}`}>
+                                  Pendiente cubrir: {fmt(m.faltaRecuperar)}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  {lotes.length > 0 && (
+                    <tfoot className={`border-t-2 ${theme.divider} font-extrabold text-xs bg-[#00b6bd]/[0.06]`}>
+                      <tr>
+                        <td className="py-3.5 px-4">TOTAL CONJUNTO LA CAJA</td>
+                        <td className="py-3.5 px-3">Esteban + Miguel</td>
+                        <td className="py-3.5 px-3 text-center tabular-nums">
+                          {metricasGlobalesCaja.udsVendidas} / {metricasGlobalesCaja.udsCompradas}
+                        </td>
+                        <td className="py-3.5 px-3 text-right tabular-nums">
+                          {fmt(metricasGlobalesCaja.inversionTotal)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right tabular-nums text-[#00b6bd]">
+                          {fmt(metricasGlobalesCaja.recoleccionHoy)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right tabular-nums text-emerald-400">
+                          {fmt(metricasGlobalesCaja.beneficioLimpioHoy)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
               </div>
             </div>
           </div>
         )}
 
         {/* ==================================================================
-            PESTAÑA 3: MULTICUENTAS VINTED Y SEMÁFORO DAC7
+            PESTAÑA 3: MULTICUENTAS SIM, VINTED Y SEMÁFORO DAC7
            ================================================================== */}
         {activeTab === 'cuentas' && (
-          <div key="cuentas-tab" className="space-y-5 vc-animate-in">
+          <div key="cuentas-tab" className="space-y-5 vc-fade-up">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-extrabold tracking-tight">
                   Control de Multicuentas y Semáforo DAC7
                 </h2>
                 <p className={`text-xs ${theme.muted}`}>
-                  Credenciales rápidas en 1 clic, tarjetas SIM y vigilancia automática del límite de 30 ventas / 2.000 €.
+                  Tarjetas SIM, claves Vinted en 1 clic y vigilancia automática del límite de 30 ventas o 2.000 € anuales.
                 </p>
               </div>
               <button
@@ -2490,11 +2920,11 @@ export default function App() {
                     iban: '',
                     tipo: 'Particular',
                     estado: 'Abierta',
-                    responsable: authenticatedAdmin
+                    responsable: currentUser
                   });
                   setShowCuentaForm(!showCuentaForm);
                 }}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.3)]"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-emerald-400 text-[#06080c] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.3)]"
               >
                 <Plus size={16} strokeWidth={2.5} /> Nueva Multicuenta
               </button>
@@ -2503,10 +2933,10 @@ export default function App() {
             {showCuentaForm && (
               <form
                 onSubmit={guardarCuenta}
-                className={`p-5 rounded-2xl border ${theme.card} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 vc-animate-in`}
+                className={`p-5 rounded-2xl border ${theme.card} grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 vc-fade-up`}
               >
                 <input
-                  placeholder="Dispositivo (Ej: iPhone / Xiaomi)"
+                  placeholder="Dispositivo (Ej: iPhone 13 / Xiaomi)"
                   required
                   value={cuentaForm.dispositivo}
                   onChange={(e) => setCuentaForm({ ...cuentaForm, dispositivo: e.target.value })}
@@ -2581,8 +3011,8 @@ export default function App() {
                   onChange={(e) => setCuentaForm({ ...cuentaForm, responsable: e.target.value })}
                   className={`px-3.5 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
                 >
-                  <option value="Esteban">Responsable: Esteban</option>
-                  <option value="Miguel">Responsable: Miguel</option>
+                  <option value="Esteban">Socio Responsable: Esteban</option>
+                  <option value="Miguel">Socio Responsable: Miguel</option>
                 </select>
                 <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
                   <button
@@ -2594,9 +3024,9 @@ export default function App() {
                   </button>
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#00b6bd] text-[#07090d] font-extrabold text-xs cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl bg-[#00b6bd] text-[#06080c] font-extrabold text-xs cursor-pointer"
                   >
-                    {editingCuentaId ? 'Guardar Cambios' : 'Registrar Cuenta'}
+                    {editingCuentaId ? 'Guardar Cambios' : 'Guardar Multicuenta'}
                   </button>
                 </div>
               </form>
@@ -2610,7 +3040,7 @@ export default function App() {
                 />
                 <input
                   type="text"
-                  placeholder="Buscar cuenta, dispositivo o socio..."
+                  placeholder="Filtrar por dispositivo, usuario o socio..."
                   value={cuentaSearch}
                   onChange={(e) => setCuentaSearch(e.target.value)}
                   className={`w-full pl-9 pr-3.5 py-2 rounded-xl border text-xs outline-none ${theme.input}`}
@@ -2622,7 +3052,7 @@ export default function App() {
               <table className="w-full text-left text-xs">
                 <thead className={`uppercase border-b ${theme.divider} ${theme.muted}`}>
                   <tr>
-                    <th className="py-3.5 px-4">Dispositivo / Perfil</th>
+                    <th className="py-3.5 px-4">Dispositivo / Usuario</th>
                     <th className="py-3.5 px-3">Correo y Clave Vinted</th>
                     <th className="py-3.5 px-3">SIM (Tel / PIN / PUK)</th>
                     <th className="py-3.5 px-3">IBAN</th>
@@ -2788,7 +3218,7 @@ export default function App() {
                               {c.estado}
                             </span>
                             <div className="mt-1">
-                              <PartnerBadge partner={c.responsable} prefix="" compact />
+                              <PartnerBadge partner={c.responsable} compact />
                             </div>
                           </td>
 
@@ -2808,7 +3238,7 @@ export default function App() {
                                     iban: c.iban || '',
                                     tipo: c.tipo || 'Particular',
                                     estado: c.estado || 'Abierta',
-                                    responsable: c.responsable || authenticatedAdmin
+                                    responsable: c.responsable || currentUser
                                   });
                                   setShowCuentaForm(true);
                                 }}
@@ -2820,11 +3250,11 @@ export default function App() {
                                 onClick={() =>
                                   setConfirmModal({
                                     title: `¿Eliminar cuenta "${c.usuarioVinted || c.dispositivo}"?`,
-                                    message: 'Se eliminará esta ficha de multicuenta del listado.',
+                                    message: 'Se borrará esta ficha del listado de multicuentas.',
                                     onConfirm: async () => {
                                       await deleteDoc(doc(db, 'cuentas', c.id));
                                       await registrarLog(
-                                        'Eliminar Cuenta',
+                                        'Eliminar Multicuenta',
                                         `Borró cuenta ${c.usuarioVinted || c.dispositivo}`
                                       );
                                       showToast('Cuenta eliminada');
@@ -2847,42 +3277,42 @@ export default function App() {
         )}
 
         {/* ==================================================================
-            PESTAÑA 4: ADMIN, SEGURIDAD PERSONAL, LIMPIEZA HUÉRFANAS Y AUDITORÍA
+            PESTAÑA 4: ADMIN Y SEGURIDAD
            ================================================================== */}
         {activeTab === 'admin' && (
-          <div key="admin-tab" className="space-y-6 vc-animate-in">
-            {/* Tarjeta automática de limpieza en 1 clic si hay ventas antiguas de lotes borrados */}
+          <div key="admin-tab" className="space-y-6 vc-fade-up">
+            {/* Limpieza de ventas huérfanas en 1 clic si detecta registros de lotes borrados */}
             {totalOrphansCount > 0 && (
               <div className="p-5 rounded-2xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                    <AlertTriangle size={15} /> Registros antiguos de lotes ya eliminados detectados
+                    <AlertTriangle size={15} /> Ventas antiguas de lotes borrados detectadas
                   </span>
                   <p className="text-xs text-amber-200/85">
-                    Hay {orphanVentas.length} venta(s) y {orphanProductos.length} artículo(s) antiguos de pruebas borradas anteriormente. Ya no inflan vuestra Caja Real, y puedes purgarlos definitivamente de Firebase en un clic.
+                    Se han detectado {orphanVentas.length} venta(s) y {orphanProductos.length} artículo(s) de lotes ya borrados. No suman en La Caja y puedes limpiarlos de Firebase con un clic.
                   </p>
                 </div>
                 <button
                   onClick={limpiarRegistrosHuerfanos}
                   className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-extrabold text-xs cursor-pointer transition shrink-0"
                 >
-                  Limpiar {orphanVentas.length} ventas antiguas de lotes eliminados
+                  Limpiar registros huérfanos ahora
                 </button>
               </div>
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Seguridad Personal del Socio Conectado */}
+              {/* Cambiar Contraseña Personal en seguridad/credenciales */}
               <form
-                onSubmit={handleUpdatePartnerPassword}
+                onSubmit={handleChangePassword}
                 className={`p-6 rounded-2xl border ${theme.card} space-y-4`}
               >
                 <div>
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
-                    <KeyRound size={14} /> Seguridad de Acceso · {authenticatedAdmin}
+                    <KeyRound size={14} /> Cambiar Contraseña Personal · {currentUser}
                   </span>
                   <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Actualiza tu contraseña personal de socio (se guarda en `config/security` de Firebase).
+                    Guarda tu clave personalizada de forma segura en `seguridad/credenciales`.
                   </p>
                 </div>
 
@@ -2914,28 +3344,28 @@ export default function App() {
 
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#07090d] font-extrabold text-xs cursor-pointer transition"
+                  className="px-5 py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a2a8] text-[#06080c] font-extrabold text-xs cursor-pointer transition"
                 >
-                  Guardar Mi Nueva Contraseña
+                  Actualizar Contraseña de {currentUser}
                 </button>
               </form>
 
-              {/* Exportación Excel CSV */}
+              {/* Exportar Inventario y Lotes a Excel CSV */}
               <div className={`p-6 rounded-2xl border ${theme.card} flex flex-col justify-between gap-4`}>
                 <div>
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
-                    <Download size={14} /> Copia Contable en Excel (.CSV)
+                    <Download size={14} /> Exportar Lotes y Stock a Excel (.CSV)
                   </span>
                   <p className={`text-xs mt-1 leading-relaxed ${theme.muted}`}>
-                    Exporta todos los lotes activos indicando qué socio creó cada lote, unidades disponibles, ingresos reales y márgenes listo para abrir en Excel.
+                    Descarga una tabla completa compatible con Excel con todos los lotes, columna de Socio Propietario, unidades vendidas, recolección y márgenes.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                  <PartnerBadge partner={authenticatedAdmin} prefix="Conectado:" />
+                  <PartnerBadge partner={currentUser} prefix="Sesión:" />
                   <button
                     onClick={exportarExcelCSV}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.28)]"
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-emerald-400 text-[#06080c] font-extrabold text-xs cursor-pointer shadow-[0_0_18px_rgba(0,182,189,0.28)]"
                   >
                     <Download size={15} /> Descargar Excel (.CSV)
                   </button>
@@ -2943,26 +3373,26 @@ export default function App() {
               </div>
             </div>
 
-            {/* Registro de Auditoría en Vivo */}
+            {/* Registro de Auditoría en Tiempo Real */}
             <div className={`p-5 sm:p-6 rounded-2xl border ${theme.card}`}>
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] flex items-center gap-1.5">
-                    <Activity size={14} /> Auditoría de Actividad en Tiempo Real
+                    <Activity size={14} /> Registro de Auditoría en Tiempo Real
                   </h3>
                   <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Historial conjunto de accesos, creación de lotes, ventas y cambios de Miguel y Esteban
+                    Historial de movimientos indicando si la acción la realizó Esteban o Miguel.
                   </p>
                 </div>
 
                 <div className={`flex p-1 rounded-xl border ${theme.subtle}`}>
-                  {['ALL', 'Miguel', 'Esteban'].map((f) => (
+                  {['ALL', 'Esteban', 'Miguel'].map((f) => (
                     <button
                       key={f}
                       onClick={() => setLogPartnerFilter(f)}
                       className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                         logPartnerFilter === f
-                          ? 'bg-[#00b6bd] text-[#07090d]'
+                          ? 'bg-[#00b6bd] text-[#06080c]'
                           : theme.muted
                       }`}
                     >
@@ -2987,7 +3417,7 @@ export default function App() {
                         className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${theme.subtle}`}
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <PartnerBadge partner={l.admin} prefix="" compact />
+                          <PartnerBadge partner={l.admin} compact />
                           <span className="font-bold">{l.accion}:</span>
                           <span className={theme.muted}>{l.detalle}</span>
                         </div>
@@ -3011,13 +3441,16 @@ export default function App() {
           return (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => {
+                setActiveTab(t.id);
+                if (t.id !== 'mis-lotes') setSelectedLoteId(null);
+              }}
               className={`flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative cursor-pointer ${
                 active ? 'text-[#00b6bd]' : theme.muted
               }`}
             >
               <Icon size={18} />
-              <span>{t.id === 'dashboard' ? 'Caja' : t.id === 'admin' ? 'Admin' : t.label.split(' ')[0]}</span>
+              <span>{t.id === 'admin' ? 'Admin' : t.label}</span>
               {t.alert && (
                 <span className="w-2 h-2 rounded-full bg-amber-400 absolute top-0.5 right-6" />
               )}
@@ -3027,15 +3460,15 @@ export default function App() {
       </nav>
 
       {/* ====================================================================
-          MODALES INTERACTIVOS (VENTA MANUAL, EDICIÓN, ZOOM FOTO, CONFIRMACIÓN)
+          MODALES INTERACTIVOS
          ==================================================================== */}
 
-      {/* MODAL 1: REGISTRAR VENTA REAL */}
+      {/* MODAL 1: VENTA MANUAL */}
       {ventaModalProd && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={confirmarVenta}
-            className={`w-full max-w-md p-6 rounded-3xl border space-y-4 vc-animate-in ${theme.card}`}
+            className={`w-full max-w-md p-6 rounded-3xl border space-y-4 vc-fade-up ${theme.card}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold text-base">Registrar Venta Real</h3>
@@ -3059,7 +3492,7 @@ export default function App() {
               <div>
                 <p className="font-bold text-sm">{ventaModalProd.nombre}</p>
                 <p className={`text-xs ${theme.muted}`}>
-                  Coste ud: {fmt(ventaModalProd.precioCompra)} · Objetivo:{' '}
+                  Compra: {fmt(ventaModalProd.precioCompra)} · Objetivo:{' '}
                   {fmt(ventaModalProd.precioVentaObjetivo)}
                 </p>
               </div>
@@ -3067,7 +3500,7 @@ export default function App() {
 
             <div>
               <label className={`block text-xs font-semibold mb-1.5 ${theme.muted}`}>
-                Precio final cerrado en Vinted (€)
+                Precio final de venta en Vinted (€)
               </label>
               <input
                 type="number"
@@ -3083,7 +3516,7 @@ export default function App() {
 
             <div>
               <label className={`block text-xs font-semibold mb-1.5 ${theme.muted}`}>
-                Cuenta de Vinted utilizada
+                Multicuenta Vinted utilizada
               </label>
               <select
                 value={cuentaVentaId}
@@ -3095,10 +3528,10 @@ export default function App() {
                   .filter((c) => c.estado !== 'Sin crear')
                   .map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.dispositivo} (@{c.usuarioVinted || 'sin_user'}) ·{' '}
+                      {c.dispositivo} (@{c.usuarioVinted || 'sin_user'}) · {c.responsable} ·{' '}
                       {c.tipo === 'Particular'
-                        ? `${c.numVentas}/30 ventas (${fmt(c.eurosCuenta)})`
-                        : 'Vinted Pro'}
+                        ? `${c.numVentas}/30 v. (${fmt(c.eurosCuenta)})`
+                        : 'Pro'}
                     </option>
                   ))}
               </select>
@@ -3114,7 +3547,7 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-[#00d1b2] text-[#07090d] font-extrabold text-xs cursor-pointer"
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#00b6bd] to-emerald-400 text-[#06080c] font-extrabold text-xs cursor-pointer"
               >
                 Confirmar Venta
               </button>
@@ -3128,7 +3561,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={guardarEdicionProducto}
-            className={`w-full max-w-md p-6 rounded-3xl border space-y-3.5 vc-animate-in ${theme.card}`}
+            className={`w-full max-w-md p-6 rounded-3xl border space-y-3.5 vc-fade-up ${theme.card}`}
           >
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold text-base">Editar Artículo</h3>
@@ -3216,7 +3649,7 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-[#00b6bd] text-[#07090d] font-extrabold text-xs cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#00b6bd] text-[#06080c] font-extrabold text-xs cursor-pointer"
               >
                 Guardar Cambios
               </button>
@@ -3225,7 +3658,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 3: VISTA AMPLIADA DE FOTO */}
+      {/* MODAL 3: ZOOM DE FOTO */}
       {previewPhoto && (
         <div
           onClick={() => setPreviewPhoto(null)}
@@ -3233,7 +3666,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`max-w-sm w-full rounded-3xl border p-4 space-y-3 vc-animate-in ${theme.card}`}
+            className={`max-w-sm w-full rounded-3xl border p-4 space-y-3 vc-fade-up ${theme.card}`}
           >
             <div className="flex items-center justify-between">
               <span className="font-bold text-sm truncate pr-3">{previewPhoto.name}</span>
@@ -3253,10 +3686,10 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL 4: CONFIRMACIÓN ELEGANTE */}
+      {/* MODAL 4: CONFIRMACIÓN SEGURA (SIN WINDOW.CONFIRM) */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className={`w-full max-w-sm rounded-3xl border p-6 space-y-4 vc-animate-in ${theme.card}`}>
+          <div className={`w-full max-w-sm rounded-3xl border p-6 space-y-4 vc-fade-up ${theme.card}`}>
             <h3 className="font-extrabold text-base">{confirmModal.title}</h3>
             <p className={`text-xs leading-relaxed ${theme.muted}`}>{confirmModal.message}</p>
             <div className="flex justify-end gap-2 pt-1">
