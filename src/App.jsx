@@ -389,14 +389,16 @@ export default function App() {
   const [gastoEnvioInput, setGastoEnvioInput] = useState('0');
   const [gastosSavedBadge, setGastosSavedBadge] = useState(false);
 
-  // --- Formulario de Gastos Operativos Generales ---
+  // --- Formulario de Gastos Operativos Generales (Incluye Destacados y Móviles) ---
   const [gastoGenForm, setGastoGenForm] = useState({
     concepto: '',
-    categoria: 'Embalaje y Envíos',
+    categoria: 'Destacados Vinted',
     importe: '',
     pagadoPor: 'Conjunto 50/50',
     fecha: toLocalYMD(new Date())
   });
+  const [gastoGenFilter, setGastoGenFilter] = useState('ALL');
+  const [editGastoGenModal, setEditGastoGenModal] = useState(null);
 
   // --- Modales Interactivos (Registrar Venta, Editar Venta, Editar Producto, Plantillas) ---
   const [ventaModalProd, setVentaModalProd] = useState(null);
@@ -458,6 +460,7 @@ export default function App() {
         setVentaModalProd(null);
         setEditVentaModal(null);
         setEditProdModal(null);
+        setEditGastoGenModal(null);
         setTemplateModalProd(null);
         setPreviewPhoto(null);
         setConfirmModal(null);
@@ -832,22 +835,51 @@ export default function App() {
 
   const guardarGastosLote = async () => {
     if (!selectedLote) return;
-    const dest = Math.max(0, parseFloat(gastoDestacadosInput) || 0);
     const env = Math.max(0, parseFloat(gastoEnvioInput) || 0);
     try {
       await updateDoc(doc(db, 'lotes', selectedLote.id), {
-        gastoDestacados: dest,
         gastoEnvio: env
       });
       setGastosSavedBadge(true);
       setTimeout(() => setGastosSavedBadge(false), 2200);
       await registrarLog(
-        'Gastos Lote',
-        `Actualizó gastos de "${selectedLote.nombre}": Destacados ${fmt(dest)} · Envío ${fmt(env)}`
+        'Envío Lote',
+        `Actualizó envío de proveedor en "${selectedLote.nombre}": ${fmt(env)}`
       );
-      showToast('Gastos del lote guardados');
+      showToast('Envío del lote guardado');
     } catch {
-      showToast('Error al guardar gastos del lote', 'error');
+      showToast('Error al guardar el envío del lote', 'error');
+    }
+  };
+
+  // Migrar cualquier gasto antiguo de destacados de un lote al desglose de Gastos a Parte
+  const moverDestacadosLoteAGastosAparte = async (loteObj) => {
+    const importeAntiguo = safeNum(loteObj?.gastoDestacados);
+    if (!loteObj || importeAntiguo <= 0) return;
+    const owner = getLotOwner(loteObj) || 'Conjunto 50/50';
+    const hoyStr = toLocalYMD(new Date());
+    try {
+      await addDoc(collection(db, 'gastos_generales'), {
+        concepto: `Destacados Vinted (${loteObj.nombre})`,
+        categoria: 'Destacados Vinted',
+        importe: importeAntiguo,
+        pagadoPor: owner,
+        registradoPor: activePartner,
+        fecha: hoyStr,
+        fechaMs: Date.now(),
+        createdAt: Date.now()
+      });
+      await updateDoc(doc(db, 'lotes', loteObj.id), {
+        gastoDestacados: 0
+      });
+      setGastoDestacadosInput('0');
+      await registrarLog(
+        'Migrar Destacados',
+        `Movió ${fmt(importeAntiguo)} de destacados de "${loteObj.nombre}" a Gastos a Parte`
+      );
+      showToast('Destacados movidos al desglose de Gastos a Parte');
+    } catch {
+      showToast('Error al mover los destacados a Gastos a Parte', 'error');
     }
   };
 
@@ -1492,9 +1524,40 @@ export default function App() {
         concepto: '',
         importe: ''
       }));
-      showToast(`Gasto operativo añadido: ${fmt(importe)}`);
+      showToast(`Gasto añadido al desglose: ${fmt(importe)}`);
     } catch {
-      showToast('Error al guardar el gasto operativo', 'error');
+      showToast('Error al guardar el gasto', 'error');
+    }
+  };
+
+  const guardarEdicionGastoGeneral = async (e) => {
+    e.preventDefault();
+    if (!editGastoGenModal) return;
+    const conceptoLimpio = (editGastoGenModal.concepto || '').trim();
+    const imp = parseFloat(editGastoGenModal.importe);
+    if (!conceptoLimpio || isNaN(imp) || imp <= 0) {
+      showToast('Indica un concepto y un importe mayor a 0 €', 'error');
+      return;
+    }
+    const fechaStr = editGastoGenModal.fecha || toLocalYMD(new Date());
+    const fechaMs = new Date(`${fechaStr}T12:00:00`).getTime() || Date.now();
+    try {
+      await updateDoc(doc(db, 'gastos_generales', editGastoGenModal.id), {
+        concepto: conceptoLimpio,
+        categoria: editGastoGenModal.categoria || 'Destacados Vinted',
+        importe: imp,
+        pagadoPor: editGastoGenModal.pagadoPor || 'Conjunto 50/50',
+        fecha: fechaStr,
+        fechaMs
+      });
+      await registrarLog(
+        'Editar Gasto a Parte',
+        `Actualizó gasto "${conceptoLimpio}" (${editGastoGenModal.categoria}) a ${fmt(imp)}`
+      );
+      setEditGastoGenModal(null);
+      showToast('Gasto actualizado correctamente');
+    } catch {
+      showToast('Error al actualizar el gasto', 'error');
     }
   };
 
@@ -1727,6 +1790,7 @@ export default function App() {
       udsCompradas,
       udsVendidas,
       stockDisponible,
+      valorStockRestante,
       recoleccionHoy,
       facturacionEsperada,
       beneficioNetoReal,
@@ -1738,14 +1802,21 @@ export default function App() {
     };
   };
 
-  // Desglose de Gastos Operativos Generales (Global y por Socio)
+  // Desglose de Gastos a Parte (Destacados Vinted, Móviles/SIMs, Embalaje y Otros)
   const resumenGastosGenerales = useMemo(() => {
     let total = 0;
     let esteban = 0;
     let miguel = 0;
+    let destacados = 0;
+    let movilesSim = 0;
+    let embalaje = 0;
+    let otros = 0;
 
     gastosGenerales.forEach((g) => {
       const imp = safeNum(g.importe);
+      const cat = g.categoria || '';
+      const conc = (g.concepto || '').toLowerCase();
+
       total += imp;
       if (g.pagadoPor === 'Esteban') {
         esteban += imp;
@@ -1755,9 +1826,25 @@ export default function App() {
         esteban += imp / 2;
         miguel += imp / 2;
       }
+
+      if (cat === 'Destacados Vinted' || conc.includes('destaca') || conc.includes('escaparate')) {
+        destacados += imp;
+      } else if (
+        cat === 'Compra de Móviles / Dispositivos' ||
+        cat === 'Tarjetas SIM / Proxies' ||
+        conc.includes('movil') ||
+        conc.includes('móvil') ||
+        conc.includes('iphone')
+      ) {
+        movilesSim += imp;
+      } else if (cat === 'Embalaje y Envíos' || cat === 'Etiquetas / Impresora') {
+        embalaje += imp;
+      } else {
+        otros += imp;
+      }
     });
 
-    return { total, esteban, miguel };
+    return { total, esteban, miguel, destacados, movilesSim, embalaje, otros };
   }, [gastosGenerales]);
 
   // Agrupación de lotes por propietario
@@ -2994,33 +3081,30 @@ export default function App() {
                 >
                   {selectedLote.archivado ? (
                     <>
-                      <ArchiveRestore size={14} className="text-emerald-400" />
-                      <span>Restaurar Lote</span>
+                      <ArchiveRestore size={14} className="text-[#00e5ff]" />
+                      <span>Restaurar a Activos</span>
                     </>
                   ) : (
                     <>
-                      <Archive size={14} className="text-[#00e5ff]" />
+                      <Archive size={14} className="text-amber-400" />
                       <span>Archivar Lote</span>
                     </>
                   )}
                 </button>
 
                 <select
-                  value={getLotOwner(selectedLote) || ''}
+                  value={getLotOwner(selectedLote) || activePartner}
                   onChange={(e) => asignarSocioALote(selectedLote, e.target.value)}
-                  className={`px-3 py-2 rounded-xl border text-xs font-bold outline-none cursor-pointer ${theme.input}`}
+                  className={`px-3 py-2 rounded-xl border text-xs font-extrabold outline-none cursor-pointer ${theme.input}`}
                   title="Cambiar propietario del lote"
                 >
-                  <option value="" disabled>
-                    Propietario...
-                  </option>
                   <option value="Esteban">Propietario: Esteban</option>
                   <option value="Miguel">Propietario: Miguel</option>
                 </select>
               </div>
             </div>
 
-            {/* 3 Tarjetas de Control Financiero del Lote + Editor de Destacados/Envío */}
+            {/* 3 Tarjetas de Control Financiero del Lote + Envío de Proveedor */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className={`p-5 rounded-3xl border ${theme.card} space-y-2.5`}>
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
@@ -3035,11 +3119,19 @@ export default function App() {
                   </span>
                 </div>
                 <div className="flex justify-between text-xs">
-                  <span className={theme.muted}>Destacados + Envío:</span>
+                  <span className={theme.muted}>Envío Proveedor:</span>
                   <span className="font-bold tabular-nums">
-                    {fmt(selectedLoteMetrics.totalDestacados + selectedLoteMetrics.totalEnvio)}
+                    {fmt(selectedLoteMetrics.totalEnvio)}
                   </span>
                 </div>
+                {selectedLoteMetrics.totalDestacados > 0 && (
+                  <div className="flex justify-between items-center text-xs text-amber-300">
+                    <span>Destacados antiguos en lote:</span>
+                    <span className="font-bold tabular-nums">
+                      {fmt(selectedLoteMetrics.totalDestacados)}
+                    </span>
+                  </div>
+                )}
                 <div
                   className={`flex justify-between text-sm font-extrabold pt-2 border-t ${theme.divider}`}
                 >
@@ -3101,50 +3193,69 @@ export default function App() {
                 </div>
               </div>
 
-              <div className={`p-5 rounded-3xl border ${theme.card} space-y-3`}>
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
-                    <Sparkles size={14} /> Destacados y Envío del Lote
-                  </span>
-                  {gastosSavedBadge && (
-                    <span className="text-[11px] font-bold text-emerald-400">Guardado ✓</span>
+              <div className={`p-5 rounded-3xl border ${theme.card} space-y-3 flex flex-col justify-between`}>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                      <ShoppingBag size={14} /> Envío del Lote y Destacados
+                    </span>
+                    {gastosSavedBadge && (
+                      <span className="text-[11px] font-bold text-emerald-400">Guardado ✓</span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
+                      Coste de Envío del Proveedor (€)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={gastoEnvioInput}
+                        onChange={(e) => setGastoEnvioInput(e.target.value)}
+                        className={`flex-1 px-3 py-2 rounded-xl border text-sm font-bold tabular-nums outline-none ${theme.input}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={guardarGastosLote}
+                        className="px-4 py-2 rounded-xl bg-[#00b6bd] hover:bg-[#00a5ab] text-[#041014] font-black text-xs transition cursor-pointer shrink-0"
+                      >
+                        Guardar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  {safeNum(selectedLote.gastoDestacados) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => moverDestacadosLoteAGastosAparte(selectedLote)}
+                      className="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-300 font-bold text-[11px] transition cursor-pointer"
+                    >
+                      Mover {fmt(selectedLote.gastoDestacados)} de Destacados a Gastos a Parte →
+                    </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGastoGenForm((prev) => ({
+                        ...prev,
+                        categoria: 'Destacados Vinted',
+                        pagadoPor: getLotOwner(selectedLote) || activePartner || 'Conjunto 50/50'
+                      }));
+                      setSelectedLoteId(null);
+                      setActiveTab('caja');
+                    }}
+                    className={`w-full py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${theme.subtle} text-[#00e5ff] hover:border-[#00e5ff]/50`}
+                  >
+                    <Sparkles size={13} />
+                    <span>Apuntar Gasto al Destacar (Gastos a Parte)</span>
+                  </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
-                      Total Destacados (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={gastoDestacadosInput}
-                      onChange={(e) => setGastoDestacadosInput(e.target.value)}
-                      className={`w-full px-3 py-2 rounded-xl border text-sm font-bold tabular-nums outline-none ${theme.input}`}
-                    />
-                  </div>
-                  <div>
-                    <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
-                      Envío Proveedor (€)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={gastoEnvioInput}
-                      onChange={(e) => setGastoEnvioInput(e.target.value)}
-                      className={`w-full px-3 py-2 rounded-xl border text-sm font-bold tabular-nums outline-none ${theme.input}`}
-                    />
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={guardarGastosLote}
-                  className="w-full py-2.5 rounded-xl bg-[#00b6bd] hover:bg-[#00a5ab] text-[#041014] font-black text-xs transition cursor-pointer"
-                >
-                  Actualizar Gastos del Lote
-                </button>
               </div>
             </div>
 
@@ -4050,203 +4161,261 @@ export default function App() {
               </div>
             </div>
 
-            {/* Evolución Temporal Interactiva (Semanal | Mensual | Anual) */}
-            <div className={`p-5 sm:p-6 rounded-3xl border ${theme.card} space-y-5`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00e5ff] flex items-center gap-1.5">
-                    <TrendingUp size={15} /> Evolución Temporal de Ingresos y Margen
-                  </span>
-                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Rango activo: <strong className="text-current">{evolucionDataObj.tituloRango}</strong>
-                  </p>
-                </div>
+            {/* GRÁFICAS DE EVOLUCIÓN (SEMANAL / MENSUAL / ANUAL) Y TOP PRODUCTOS */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div className={`lg:col-span-2 p-5 sm:p-6 rounded-3xl border ${theme.card} space-y-4`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#00e5ff]">
+                      Evolución de Recolección y Margen
+                    </span>
+                    <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                      {evolucionDataObj.tituloRango} · {evolucionDataObj.ventasPeriodo} venta(s) ·{' '}
+                      <strong className="text-[#00b6bd]">
+                        {fmt(evolucionDataObj.recoleccionPeriodo)}
+                      </strong>
+                    </p>
+                  </div>
 
-                <div className={`flex items-center gap-1 p-1 rounded-2xl border ${theme.subtle}`}>
-                  {[
-                    { id: 'semanal', label: 'Semanal' },
-                    { id: 'mensual', label: 'Mensual' },
-                    { id: 'anual', label: 'Anual' }
-                  ].map((opt) => {
-                    const active = evolucionPeriodo === opt.id;
-                    return (
+                  <div className={`inline-flex items-center gap-1 p-1 rounded-xl border ${theme.subtle}`}>
+                    {[
+                      { id: 'semanal', label: 'Semanal' },
+                      { id: 'mensual', label: 'Mensual' },
+                      { id: 'anual', label: 'Anual' }
+                    ].map((p) => (
                       <button
-                        key={opt.id}
-                        onClick={() => setEvolucionPeriodo(opt.id)}
-                        className={`px-4 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                          active
-                            ? 'bg-gradient-to-r from-[#00e5ff] to-emerald-400 text-[#041014] shadow-sm'
+                        key={p.id}
+                        type="button"
+                        onClick={() => setEvolucionPeriodo(p.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                          evolucionPeriodo === p.id
+                            ? 'bg-[#00e5ff] text-[#041014]'
                             : `${theme.muted} hover:text-current`
                         }`}
                       >
-                        {opt.label}
+                        {p.label}
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div
-                  className={`p-3.5 rounded-2xl border ${theme.subtle} flex items-center justify-between`}
-                >
-                  <div>
-                    <span className={`text-[11px] font-semibold ${theme.muted}`}>
-                      Ingresos del periodo
-                    </span>
-                    <p className="text-lg font-black text-[#00e5ff] tabular-nums mt-0.5">
-                      {fmt(evolucionDataObj.recoleccionPeriodo)}
-                    </p>
+                    ))}
                   </div>
-                  <ShoppingBag size={20} className="text-[#00e5ff] opacity-75" />
                 </div>
 
-                <div
-                  className={`p-3.5 rounded-2xl border ${theme.subtle} flex items-center justify-between`}
-                >
-                  <div>
-                    <span className={`text-[11px] font-semibold ${theme.muted}`}>
-                      Ventas cerradas
-                    </span>
-                    <p className="text-lg font-black tabular-nums mt-0.5">
-                      {evolucionDataObj.ventasPeriodo} venta(s)
-                    </p>
-                  </div>
-                  <CheckCircle2 size={20} className="text-cyan-400 opacity-75" />
-                </div>
-
-                <div
-                  className={`p-3.5 rounded-2xl border ${theme.subtle} flex items-center justify-between`}
-                >
-                  <div>
-                    <span className={`text-[11px] font-semibold ${theme.muted}`}>
-                      Beneficio sobre prendas
-                    </span>
-                    <p className="text-lg font-black text-emerald-400 tabular-nums mt-0.5">
-                      {fmt(evolucionDataObj.beneficioPeriodo)}
-                    </p>
-                  </div>
-                  <TrendingUp size={20} className="text-emerald-400 opacity-75" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-1">
-                <div className="lg:col-span-2 h-72">
+                <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={evolucionDataObj.puntos}>
                       <defs>
-                        <linearGradient id="proCyanGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#00e5ff" stopOpacity={0.38} />
+                        <linearGradient id="vcGradRec" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#00e5ff" stopOpacity={0.35} />
                           <stop offset="95%" stopColor="#00e5ff" stopOpacity={0} />
                         </linearGradient>
-                        <linearGradient id="proEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.34} />
+                        <linearGradient id="vcGradBen" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
                           <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
-                      <XAxis
-                        dataKey="etiqueta"
-                        stroke="#71717a"
-                        fontSize={11}
-                        interval={evolucionPeriodo === 'mensual' ? 4 : 0}
-                      />
+                      <XAxis dataKey="etiqueta" stroke="#71717a" fontSize={11} />
                       <YAxis stroke="#71717a" fontSize={11} />
                       <Tooltip
                         contentStyle={{
                           backgroundColor: theme.chartTooltipBg,
                           borderColor: theme.chartTooltipBorder,
-                          borderRadius: '12px',
+                          borderRadius: '14px',
                           fontSize: '12px'
                         }}
-                        formatter={(value, name) => [fmt(value), name]}
                       />
                       <Area
                         type="monotone"
                         dataKey="recoleccion"
-                        name="Ingresos"
+                        name="Recolectado (€)"
                         stroke="#00e5ff"
-                        strokeWidth={2.5}
-                        fill="url(#proCyanGrad)"
+                        strokeWidth={2.2}
+                        fill="url(#vcGradRec)"
                       />
                       <Area
                         type="monotone"
                         dataKey="beneficio"
-                        name="Beneficio"
+                        name="Margen Bruto (€)"
                         stroke="#10b981"
-                        strokeWidth={2.5}
-                        fill="url(#proEmeraldGrad)"
+                        strokeWidth={2.2}
+                        fill="url(#vcGradBen)"
                       />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
+              </div>
 
-                <div className={`p-4 rounded-2xl border ${theme.subtle} flex flex-col`}>
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd] mb-3">
-                    Ranking Modelos Top Ventas
-                  </h4>
-                  <div className="flex-1 min-h-[220px]">
-                    {chartTopProductos.length === 0 ? (
-                      <div
-                        className={`h-full flex items-center justify-center text-center text-xs px-3 ${theme.muted}`}
-                      >
-                        Aún no hay ventas registradas para generar el ranking de modelos.
-                      </div>
-                    ) : (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartTopProductos}>
-                          <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
-                          <XAxis dataKey="nombre" stroke="#71717a" fontSize={10} />
-                          <YAxis stroke="#71717a" fontSize={10} />
-                          <Tooltip
-                            contentStyle={{
-                              backgroundColor: theme.chartTooltipBg,
-                              borderColor: theme.chartTooltipBorder,
-                              borderRadius: '12px',
-                              fontSize: '12px'
-                            }}
-                            formatter={(val, name) => [fmt(val), name]}
-                          />
-                          <Bar
-                            dataKey="ingresos"
-                            name="Facturado"
-                            fill="#00e5ff"
-                            radius={[6, 6, 0, 0]}
-                          />
-                          <Bar
-                            dataKey="beneficio"
-                            name="Margen"
-                            fill="#10b981"
-                            radius={[6, 6, 0, 0]}
-                          />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    )}
-                  </div>
+              <div className={`p-5 sm:p-6 rounded-3xl border ${theme.card} space-y-4`}>
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#00b6bd]">
+                    Ranking Artículos TOP
+                  </span>
+                  <p className={`text-xs mt-0.5 ${theme.muted}`}>
+                    Modelos con mayor facturación real
+                  </p>
+                </div>
+
+                <div className="h-64 w-full">
+                  {chartTopProductos.length === 0 ? (
+                    <div className={`h-full flex items-center justify-center text-xs text-center ${theme.muted}`}>
+                      Todavía no hay ventas registradas para mostrar el ranking.
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={chartTopProductos}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={theme.chartGrid} />
+                        <XAxis dataKey="nombre" stroke="#71717a" fontSize={10} />
+                        <YAxis stroke="#71717a" fontSize={11} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: theme.chartTooltipBg,
+                            borderColor: theme.chartTooltipBorder,
+                            borderRadius: '14px',
+                            fontSize: '12px'
+                          }}
+                        />
+                        <Bar
+                          dataKey="ingresos"
+                          name="Ingresado (€)"
+                          fill="#00e5ff"
+                          radius={[6, 6, 0, 0]}
+                        />
+                        <Bar
+                          dataKey="beneficio"
+                          name="Margen (€)"
+                          fill="#10b981"
+                          radius={[6, 6, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* GASTOS OPERATIVOS GENERALES (FUERA DE LOTES) */}
+            {/* DESGLOSE DE GASTOS A PARTE (DESTACADOS VINTED, MÓVILES, SIMs Y EMBALAJE) */}
             <div className={`p-5 sm:p-6 rounded-3xl border ${theme.card} space-y-5`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="text-xs font-extrabold uppercase tracking-wider text-[#00e5ff] flex items-center gap-1.5">
-                    <Receipt size={15} /> Gastos Operativos Generales (Fuera de Lotes)
+                    <Receipt size={15} /> Desglose de Gastos a Parte (Destacados, Móviles y Operativa)
                   </span>
                   <p className={`text-xs mt-0.5 ${theme.muted}`}>
-                    Bolsas de envío, precinto, etiquetas térmicas, recargas SIM o desplazamientos. Se descuentan automáticamente del beneficio neto en La Caja.
+                    Apunta aquí los gastos al destacar anuncios/armarios en Vinted, compra de móviles, tarjetas SIM o embalaje. Se descuentan automáticamente de La Caja.
                   </p>
                 </div>
 
                 <div className={`px-4 py-2 rounded-2xl border ${theme.subtle} text-right`}>
                   <span className={`text-[10px] uppercase font-bold block ${theme.muted}`}>
-                    Total Gastos Operativos
+                    Total Gastos a Parte
                   </span>
                   <span className="text-base font-black text-rose-400 tabular-nums">
                     -{fmt(resumenGastosGenerales.total)}
                   </span>
                 </div>
+              </div>
+
+              {/* 4 Tarjetas de Desglose por Tipo de Gasto */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-2xl border border-[#00e5ff]/30 bg-[#00e5ff]/[0.06]">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-[#00e5ff]">
+                    <span>Gastos al Destacar</span>
+                    <Sparkles size={14} />
+                  </div>
+                  <p className="text-lg font-black mt-1 tabular-nums text-rose-400">
+                    -{fmt(resumenGastosGenerales.destacados)}
+                  </p>
+                  <span className={`text-[10px] ${theme.muted}`}>
+                    Anuncios destacados y escaparate
+                  </span>
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border ${theme.subtle}`}>
+                  <div className="flex items-center justify-between text-xs font-extrabold text-cyan-300">
+                    <span>Móviles y SIMs</span>
+                    <Smartphone size={14} />
+                  </div>
+                  <p className="text-lg font-black mt-1 tabular-nums text-rose-400">
+                    -{fmt(resumenGastosGenerales.movilesSim)}
+                  </p>
+                  <span className={`text-[10px] ${theme.muted}`}>
+                    Dispositivos, SIMs y recargas
+                  </span>
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border ${theme.subtle}`}>
+                  <div className="flex items-center justify-between text-xs font-extrabold text-emerald-300">
+                    <span>Embalaje y Envíos</span>
+                    <ShoppingBag size={14} />
+                  </div>
+                  <p className="text-lg font-black mt-1 tabular-nums text-rose-400">
+                    -{fmt(resumenGastosGenerales.embalaje)}
+                  </p>
+                  <span className={`text-[10px] ${theme.muted}`}>
+                    Bolsas, precinto y etiquetas
+                  </span>
+                </div>
+
+                <div className={`p-3.5 rounded-2xl border ${theme.subtle}`}>
+                  <div className={`flex items-center justify-between text-xs font-extrabold ${theme.muted}`}>
+                    <span>Otros Gastos</span>
+                    <Receipt size={14} />
+                  </div>
+                  <p className="text-lg font-black mt-1 tabular-nums text-rose-400">
+                    -{fmt(resumenGastosGenerales.otros)}
+                  </p>
+                  <span className={`text-[10px] ${theme.muted}`}>
+                    Software, proxies y varios
+                  </span>
+                </div>
+              </div>
+
+              {/* Botones rápidos de tipo de gasto */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`text-[11px] font-bold ${theme.muted}`}>Acceso rápido:</span>
+                {[
+                  {
+                    label: '✨ Gasto al Destacar',
+                    categoria: 'Destacados Vinted',
+                    placeholder: 'Destacado artículo / Armario en escaparate'
+                  },
+                  {
+                    label: '📱 Compra de Móvil',
+                    categoria: 'Compra de Móviles / Dispositivos',
+                    placeholder: 'Compra móvil para multicuenta'
+                  },
+                  {
+                    label: '📶 Tarjeta SIM / Recarga',
+                    categoria: 'Tarjetas SIM / Proxies',
+                    placeholder: 'Tarjeta SIM / Recarga saldo'
+                  },
+                  {
+                    label: '📦 Embalaje / Etiquetas',
+                    categoria: 'Embalaje y Envíos',
+                    placeholder: 'Bolsas de envío / Precinto'
+                  }
+                ].map((preset) => {
+                  const activePreset = gastoGenForm.categoria === preset.categoria;
+                  return (
+                    <button
+                      key={preset.categoria}
+                      type="button"
+                      onClick={() =>
+                        setGastoGenForm((prev) => ({
+                          ...prev,
+                          categoria: preset.categoria,
+                          concepto: prev.concepto || preset.placeholder
+                        }))
+                      }
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition cursor-pointer ${
+                        activePreset
+                          ? 'bg-[#00e5ff]/20 border-[#00e5ff] text-[#00e5ff]'
+                          : `${theme.subtle} ${theme.muted} hover:text-current`
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <form
@@ -4260,7 +4429,7 @@ export default function App() {
                   <input
                     type="text"
                     required
-                    placeholder="Ej: 200 bolsas envío + rollos precinto..."
+                    placeholder="Ej: Destacar Nike Vomero 7 días / Compra iPhone..."
                     value={gastoGenForm.concepto}
                     onChange={(e) =>
                       setGastoGenForm({ ...gastoGenForm, concepto: e.target.value })
@@ -4269,25 +4438,27 @@ export default function App() {
                   />
                 </div>
 
-                <div className="lg:col-span-2">
+                <div className="lg:col-span-3">
                   <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
-                    Categoría
+                    Categoría de Gasto
                   </label>
                   <select
                     value={gastoGenForm.categoria}
                     onChange={(e) =>
                       setGastoGenForm({ ...gastoGenForm, categoria: e.target.value })
                     }
-                    className={`w-full px-3 py-2.5 rounded-xl border text-xs outline-none ${theme.input}`}
+                    className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
                   >
-                    <option value="Embalaje y Envíos">Embalaje y Envíos</option>
-                    <option value="Tarjetas SIM / Proxies">Tarjetas SIM / Proxies</option>
-                    <option value="Etiquetas / Impresora">Etiquetas / Impresora</option>
-                    <option value="Software / Otros">Software / Otros</option>
+                    <option value="Destacados Vinted">✨ Destacados Vinted</option>
+                    <option value="Compra de Móviles / Dispositivos">📱 Compra de Móviles / Dispositivos</option>
+                    <option value="Tarjetas SIM / Proxies">📶 Tarjetas SIM / Proxies</option>
+                    <option value="Embalaje y Envíos">📦 Embalaje y Envíos</option>
+                    <option value="Etiquetas / Impresora">🏷️ Etiquetas / Impresora</option>
+                    <option value="Software / Otros">⚙️ Software / Otros</option>
                   </select>
                 </div>
 
-                <div className="lg:col-span-2">
+                <div className="lg:col-span-1">
                   <label className={`block text-[11px] font-semibold mb-1 ${theme.muted}`}>
                     Importe (€) *
                   </label>
@@ -4296,12 +4467,12 @@ export default function App() {
                     step="0.01"
                     min="0.01"
                     required
-                    placeholder="14,90"
+                    placeholder="6,95"
                     value={gastoGenForm.importe}
                     onChange={(e) =>
                       setGastoGenForm({ ...gastoGenForm, importe: e.target.value })
                     }
-                    className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
+                    className={`w-full px-2.5 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
                   />
                 </div>
 
@@ -4325,7 +4496,7 @@ export default function App() {
                 <div className="lg:col-span-2 flex gap-2">
                   <button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#00b6bd] hover:bg-[#00a5ab] text-[#041014] font-black text-xs cursor-pointer transition flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#00e5ff] to-emerald-400 hover:brightness-110 text-[#041014] font-black text-xs cursor-pointer transition flex items-center justify-center gap-1.5"
                   >
                     <Plus size={15} strokeWidth={2.5} /> Añadir Gasto
                   </button>
@@ -4333,36 +4504,112 @@ export default function App() {
               </form>
 
               {gastosGenerales.length > 0 && (
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {gastosGenerales.map((g) => (
-                    <div
-                      key={g.id}
-                      className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${theme.subtle}`}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-extrabold">{g.concepto}</span>
-                        <span className={`px-2 py-0.5 rounded-md border ${theme.divider} ${theme.muted}`}>
-                          {g.categoria}
-                        </span>
-                        <PartnerBadge partner={g.pagadoPor} compact />
-                        <span className={theme.muted}>· {g.fecha}</span>
-                      </div>
+                <div className="space-y-3">
+                  {/* Filtro rápido del listado de gastos */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: 'ALL', label: `Todos (${gastosGenerales.length})` },
+                      { id: 'DESTACADOS', label: '✨ Solo Destacados' },
+                      { id: 'MOVILES', label: '📱 Móviles y SIMs' },
+                      { id: 'EMBALAJE', label: '📦 Embalaje' }
+                    ].map((flt) => (
+                      <button
+                        key={flt.id}
+                        type="button"
+                        onClick={() => setGastoGenFilter(flt.id)}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                          gastoGenFilter === flt.id
+                            ? 'bg-[#00b6bd] text-[#041014]'
+                            : `${theme.subtle} ${theme.muted} hover:text-current`
+                        }`}
+                      >
+                        {flt.label}
+                      </button>
+                    ))}
+                  </div>
 
-                      <div className="flex items-center gap-3">
-                        <span className="font-black text-rose-400 tabular-nums">
-                          -{fmt(g.importe)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => eliminarGastoGeneral(g)}
-                          className={`p-1.5 rounded-lg ${theme.muted} hover:text-rose-400 cursor-pointer`}
-                          title="Eliminar gasto"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {gastosGenerales
+                      .filter((g) => {
+                        if (gastoGenFilter === 'ALL') return true;
+                        const cat = g.categoria || '';
+                        const conc = (g.concepto || '').toLowerCase();
+                        if (gastoGenFilter === 'DESTACADOS') {
+                          return (
+                            cat === 'Destacados Vinted' ||
+                            conc.includes('destaca') ||
+                            conc.includes('escaparate')
+                          );
+                        }
+                        if (gastoGenFilter === 'MOVILES') {
+                          return (
+                            cat === 'Compra de Móviles / Dispositivos' ||
+                            cat === 'Tarjetas SIM / Proxies' ||
+                            conc.includes('movil') ||
+                            conc.includes('móvil') ||
+                            conc.includes('iphone')
+                          );
+                        }
+                        if (gastoGenFilter === 'EMBALAJE') {
+                          return cat === 'Embalaje y Envíos' || cat === 'Etiquetas / Impresora';
+                        }
+                        return true;
+                      })
+                      .map((g) => {
+                        const isDestacado =
+                          g.categoria === 'Destacados Vinted' ||
+                          (g.concepto || '').toLowerCase().includes('destaca');
+
+                        return (
+                          <div
+                            key={g.id}
+                            className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border text-xs ${theme.subtle}`}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-extrabold">{g.concepto}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md border font-bold ${
+                                  isDestacado
+                                    ? 'bg-[#00e5ff]/15 border-[#00e5ff]/35 text-[#00e5ff]'
+                                    : `${theme.divider} ${theme.muted}`
+                                }`}
+                              >
+                                {isDestacado ? '✨ ' : ''}
+                                {g.categoria}
+                              </span>
+                              <PartnerBadge partner={g.pagadoPor} compact />
+                              <span className={theme.muted}>· {g.fecha}</span>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <span className="font-black text-rose-400 tabular-nums mr-1">
+                                -{fmt(g.importe)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditGastoGenModal({
+                                    ...g,
+                                    importe: String(safeNum(g.importe))
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#00e5ff]/15 hover:bg-[#00e5ff]/25 text-[#00e5ff] border border-[#00e5ff]/30 font-extrabold text-[11px] cursor-pointer transition"
+                              >
+                                <Edit3 size={12} /> Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => eliminarGastoGeneral(g)}
+                                className={`p-1.5 rounded-lg ${theme.muted} hover:text-rose-400 cursor-pointer`}
+                                title="Eliminar gasto"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
                 </div>
               )}
             </div>
@@ -5605,7 +5852,136 @@ export default function App() {
       )}
 
       {/* ==================================================================
-          MODAL 6: CONFIRMACIÓN SEGURA (SIN USAR window.confirm)
+          MODAL 6: EDITAR GASTO A PARTE (DESTACADOS, MÓVILES, OPERATIVA)
+         ================================================================== */}
+      {editGastoGenModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={guardarEdicionGastoGeneral}
+            className={`w-full max-w-md p-6 rounded-3xl border ${theme.card} space-y-4 vc-fade-up`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-base flex items-center gap-2">
+                <Edit3 size={17} className="text-[#00e5ff]" />
+                <span>Editar Gasto a Parte</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditGastoGenModal(null)}
+                className={`${theme.muted} hover:text-current cursor-pointer`}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div>
+              <label className={`block text-xs font-bold mb-1 ${theme.muted}`}>
+                Concepto *
+              </label>
+              <input
+                type="text"
+                required
+                value={editGastoGenModal.concepto}
+                onChange={(e) =>
+                  setEditGastoGenModal({ ...editGastoGenModal, concepto: e.target.value })
+                }
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className={`block text-xs font-bold mb-1 ${theme.muted}`}>
+                  Categoría
+                </label>
+                <select
+                  value={editGastoGenModal.categoria}
+                  onChange={(e) =>
+                    setEditGastoGenModal({ ...editGastoGenModal, categoria: e.target.value })
+                  }
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
+                >
+                  <option value="Destacados Vinted">✨ Destacados Vinted</option>
+                  <option value="Compra de Móviles / Dispositivos">📱 Compra de Móviles / Dispositivos</option>
+                  <option value="Tarjetas SIM / Proxies">📶 Tarjetas SIM / Proxies</option>
+                  <option value="Embalaje y Envíos">📦 Embalaje y Envíos</option>
+                  <option value="Etiquetas / Impresora">🏷️ Etiquetas / Impresora</option>
+                  <option value="Software / Otros">⚙️ Software / Otros</option>
+                </select>
+              </div>
+
+              <div>
+                <label className={`block text-xs font-bold mb-1 ${theme.muted}`}>
+                  Importe (€) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={editGastoGenModal.importe}
+                  onChange={(e) =>
+                    setEditGastoGenModal({ ...editGastoGenModal, importe: e.target.value })
+                  }
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm font-black tabular-nums outline-none ${theme.input}`}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className={`block text-xs font-bold mb-1 ${theme.muted}`}>
+                  Pagado Por
+                </label>
+                <select
+                  value={editGastoGenModal.pagadoPor}
+                  onChange={(e) =>
+                    setEditGastoGenModal({ ...editGastoGenModal, pagadoPor: e.target.value })
+                  }
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
+                >
+                  <option value="Conjunto 50/50">Conjunto 50/50</option>
+                  <option value="Esteban">Esteban (100%)</option>
+                  <option value="Miguel">Miguel (100%)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className={`block text-xs font-bold mb-1 ${theme.muted}`}>
+                  Fecha
+                </label>
+                <input
+                  type="date"
+                  value={editGastoGenModal.fecha || ''}
+                  onChange={(e) =>
+                    setEditGastoGenModal({ ...editGastoGenModal, fecha: e.target.value })
+                  }
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none ${theme.input}`}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditGastoGenModal(null)}
+                className={`px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer ${theme.subtle}`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#00e5ff] to-emerald-400 text-[#041014] font-black text-xs cursor-pointer"
+              >
+                Guardar Gasto
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ==================================================================
+          MODAL 7: CONFIRMACIÓN SEGURA (SIN USAR window.confirm)
          ================================================================== */}
       {confirmModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
