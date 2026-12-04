@@ -7,7 +7,7 @@ import {
 import {
   Package, Wallet, Smartphone, Shield, Search, Zap, Truck, Calculator,
   Bell, Sun, Moon, LogOut, Plus, ArrowLeft, Edit3, Trash2, Copy,
-  Archive, Sparkles, CheckCircle2, Clock, RefreshCw, X
+  Archive, Sparkles, Clock, Upload, X
 } from 'lucide-react';
 import VaultPanels from './VaultPanels';
 
@@ -71,10 +71,15 @@ export default function App() {
   const [loginErr, setLoginErr] = useState('');
   const [darkMode, setDarkMode] = useState(true);
 
-  const [activeTab, setActiveTab] = useState('lotes'); // 'lotes' | 'caja' | 'multicuentas' | 'admin'
+  const [activeTab, setActiveTab] = useState('lotes');
   const [selectedLoteId, setSelectedLoteId] = useState(null);
-  const [loteSubTab, setLoteSubTab] = useState('activos'); // 'activos' | 'archivados'
+  const [loteSubTab, setLoteSubTab] = useState('activos');
   const [presetGastoCat, setPresetGastoCat] = useState(null);
+
+  // Filtros dentro del lote
+  const [loteSearch, setLoteSearch] = useState('');
+  const [onlyStale, setOnlyStale] = useState(false);
+  const [showPlantillaFields, setShowPlantillaFields] = useState(false);
 
   // Datos Firestore
   const [lotes, setLotes] = useState([]);
@@ -93,7 +98,7 @@ export default function App() {
   const [envioProvInput, setEnvioProvInput] = useState('0');
 
   const [pNombre, setPNombre] = useState('');
-  const [pUds, setPUds] = useState('1');
+  const [pUds, setPUds] = useState('');
   const [pCoste, setPCoste] = useState('');
   const [pVentaObj, setPVentaObj] = useState('');
   const [pTallas, setPTallas] = useState('');
@@ -104,7 +109,7 @@ export default function App() {
   // Modales ERP
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [spotQuery, setSpotQuery] = useState('');
-  const [ventaModal, setVentaModal] = useState(null); // { prod, quickMode }
+  const [ventaModal, setVentaModal] = useState(null);
   const [vPrecio, setVPrecio] = useState('');
   const [vTalla, setVTalla] = useState('');
   const [vCuentaId, setVCuentaId] = useState('');
@@ -118,7 +123,6 @@ export default function App() {
   const [calcOpen, setCalcOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
 
-  // Calculadora ROI / Regateos
   const [calcCoste, setCalcCoste] = useState('18');
   const [calcOferta, setCalcOferta] = useState('40');
 
@@ -169,7 +173,6 @@ export default function App() {
     return () => unsubs.forEach((u) => u());
   }, []);
 
-  // Atajo Ctrl+K Spotlight
   useEffect(() => {
     const handler = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -208,7 +211,6 @@ export default function App() {
     }
   };
 
-  // Ventas agrupadas por producto para precisión exacta sin descuadres
   const ventasPorProd = useMemo(() => {
     const map = {};
     ventas.forEach((v) => {
@@ -271,15 +273,11 @@ export default function App() {
     };
   };
 
-  // Lotes del socio logueado
   const misLotes = useMemo(
     () => lotes.filter((l) => (l.propietario || '').toLowerCase() === currentUser),
     [lotes, currentUser]
   );
-  const lotesHuerfanos = useMemo(
-    () => lotes.filter((l) => !l.propietario),
-    [lotes]
-  );
+  const lotesHuerfanos = useMemo(() => lotes.filter((l) => !l.propietario), [lotes]);
 
   const resumenSocio = useMemo(() => {
     return misLotes.reduce(
@@ -305,10 +303,11 @@ export default function App() {
     if (selectedLote) {
       setEnvioProvInput(String(selectedLote.gastoEnvioProveedor || 0));
       setTempLoteName(selectedLote.nombre || '');
+      setLoteSearch('');
+      setOnlyStale(false);
     }
   }, [selectedLote]);
 
-  // Cola de envíos y alertas inteligentes
   const enviosPendientes = useMemo(
     () => ventas.filter((v) => (v.estadoEnvio || 'pendiente') !== 'entregado'),
     [ventas]
@@ -342,7 +341,6 @@ export default function App() {
     return list;
   }, [cuentas, ventas, productos, ventasPorProd]);
 
-  // Acciones CRUD Lotes y Productos
   const crearLote = async (e) => {
     e.preventDefault();
     if (!nuevoLoteNombre.trim()) return;
@@ -384,7 +382,7 @@ export default function App() {
     });
     await addLog(`Añadió "${pNombre.trim()}" (${udsFinal} uds) en ${selectedLote.nombre}`);
     setPNombre('');
-    setPUds('1');
+    setPUds('');
     setPCoste('');
     setPVentaObj('');
     setPTallas('');
@@ -463,7 +461,6 @@ export default function App() {
     setVentaModal(null);
   };
 
-  // Editar venta ya realizada (precio, fecha, cuenta, talla)
   const guardarEdicionVenta = async (e) => {
     e.preventDefault();
     if (!editVentaModal) return;
@@ -524,7 +521,6 @@ export default function App() {
     await addLog(`Anuló venta de "${v.productoNombre}"`);
   };
 
-  // Guardar edición de producto (Unidades Compradas sin pisado silencioso)
   const guardarEdicionProducto = async (e) => {
     e.preventDefault();
     if (!editProdModal) return;
@@ -546,7 +542,6 @@ export default function App() {
     setEditProdModal(null);
   };
 
-  // Exportar CSV y JSON
   const exportarCSV = () => {
     const rows = [
       ['Fecha', 'Producto', 'Talla', 'Precio Compra', 'Precio Venta', 'Beneficio', 'Cuenta Vinted', 'Socio']
@@ -564,9 +559,8 @@ export default function App() {
       ]);
     });
     const blob = new Blob([rows.map((r) => r.join(';')).join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
+    a.href = URL.createObjectURL(blob);
     a.download = `vinted_ventas_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   };
@@ -601,9 +595,6 @@ export default function App() {
     alert('Copia de seguridad restaurada correctamente.');
   };
 
-  // ==========================================
-  // PANTALLA DE LOGIN DUAL (MIGUEL & ESTEBAN)
-  // ==========================================
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-[#070a14] text-white flex items-center justify-center p-4 relative overflow-hidden">
@@ -674,7 +665,6 @@ export default function App() {
 
   return (
     <div className={`min-h-screen pb-24 md:pb-12 transition-colors ${darkMode ? 'bg-[#070a14] text-white' : 'bg-slate-100 text-slate-900'} relative overflow-x-hidden`}>
-      {/* Orbes ambientales Spatial Bento */}
       {darkMode && (
         <>
           <div className="fixed -top-40 left-1/4 w-[28rem] h-[28rem] bg-cyan-500/12 rounded-full blur-3xl pointer-events-none" />
@@ -687,16 +677,20 @@ export default function App() {
       <header className="sticky top-0 z-30 px-3 sm:px-6 pt-3">
         <div className={`${glass} max-w-7xl mx-auto rounded-3xl px-4 py-3 flex flex-wrap items-center justify-between gap-3`}>
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center font-black text-slate-950">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center font-black text-white shadow">
               V
             </div>
             <div>
-              <div className="font-black text-sm tracking-tight leading-none">VINTED CONTROL</div>
-              <span className="text-[11px] text-cyan-400 font-bold capitalize">Socio: {currentUser}</span>
+              <div className="flex items-center gap-2">
+                <span className="font-black text-sm tracking-tight leading-none">Vinted Control</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-400/30">
+                  ● Sync
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-400 capitalize">Spatial Bento · {currentUser}</span>
             </div>
           </div>
 
-          {/* Navegación Desktop */}
           <nav className="hidden md:flex items-center gap-1 bg-black/25 p-1 rounded-2xl border border-white/10">
             {[
               { id: 'lotes', label: 'Mis Lotes', icon: Package },
@@ -714,7 +708,7 @@ export default function App() {
                   }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
                     activeTab === item.id
-                      ? 'bg-gradient-to-r from-cyan-500 to-indigo-500 text-white shadow'
+                      ? 'bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -724,7 +718,6 @@ export default function App() {
             })}
           </nav>
 
-          {/* Herramientas Rápidas ERP */}
           <div className="flex items-center gap-2">
             <button
               onClick={() => setSpotlightOpen(true)}
@@ -732,8 +725,7 @@ export default function App() {
               title="Buscar prenda o talla (Ctrl+K)"
             >
               <Search className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">Buscar</span>
-              <kbd className="hidden lg:inline text-[10px] px-1.5 py-0.5 rounded bg-black/40 text-slate-400">Ctrl+K</kbd>
+              <span className="hidden xl:inline">Buscar</span>
             </button>
 
             <button
@@ -798,7 +790,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Popover de Alertas */}
         {alertsOpen && (
           <div className={`${glass} max-w-md ml-auto mr-4 mt-2 rounded-2xl p-4 space-y-2 z-50`}>
             <div className="flex justify-between items-center">
@@ -816,71 +807,62 @@ export default function App() {
         )}
       </header>
 
-      {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-6 relative z-10">
         {activeTab === 'lotes' ? (
           !selectedLote ? (
             // ==========================================
-            // VISTA GENERAL DE MIS LOTES (POR SOCIO)
+            // VISTA GENERAL DE MIS LOTES
             // ==========================================
             <div className="space-y-6">
-              {/* 4 Tarjetas Grandes Personales + Barra Personal de Break-Even */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className={`${glass} rounded-3xl p-5 border-t-2 border-t-slate-400`}>
-                  <div className="text-xs font-bold uppercase text-slate-400">Mi Inversión en Lotes</div>
-                  <div className="text-3xl font-black mt-2">{fmt(resumenSocio.invertido)}</div>
-                  <div className="text-xs text-slate-400 mt-1">{misLotes.length} lotes registrados a tu nombre</div>
-                </div>
-                <div className={`${glass} rounded-3xl p-5 border-t-2 border-t-cyan-400`}>
-                  <div className="text-xs font-bold uppercase text-cyan-400">Mi Caja Recolectada</div>
-                  <div className="text-3xl font-black mt-2 text-cyan-300">{fmt(resumenSocio.recolectado)}</div>
-                  <div className="text-xs text-slate-400 mt-1">Ingresos reales en tus lotes</div>
-                </div>
-                <div className={`${glass} rounded-3xl p-5 border-t-2 ${resumenSocio.limpio >= 0 ? 'border-t-emerald-400' : 'border-t-amber-400'}`}>
-                  <div className="text-xs font-bold uppercase text-emerald-400">Mi Beneficio Limpio Actual</div>
-                  <div className={`text-3xl font-black mt-2 ${resumenSocio.limpio >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                    {fmt(resumenSocio.limpio)}
+              {/* Resumen Superior Personal también en 2 Tablas Financieras */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className={`${glass} rounded-3xl p-5 overflow-hidden`}>
+                  <div className="text-xs font-black uppercase tracking-wider text-amber-300 mb-3">
+                    Tabla Global · Mi Inversión y Break-Even ({misLotes.length} lotes)
                   </div>
-                  <div className="text-xs text-slate-400 mt-1">Descontando coste completo de tus lotes</div>
+                  <table className="w-full text-sm">
+                    <tbody className="divide-y divide-white/10">
+                      <tr>
+                        <td className="py-2.5 text-slate-400 font-semibold">Total Invertido en Mis Lotes</td>
+                        <td className="py-2.5 text-right font-black text-base">{fmt(resumenSocio.invertido)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 text-slate-400 font-semibold">Falta para recuperar lo invertido (Break-Even)</td>
+                        <td className="py-2.5 text-right font-black text-base">
+                          {resumenSocio.invertido > resumenSocio.recolectado ? (
+                            <span className="text-amber-400">
+                              Faltan {fmt(resumenSocio.invertido - resumenSocio.recolectado)}
+                            </span>
+                          ) : (
+                            <span className="text-emerald-400">0,00 € · ¡100% Recuperado!</span>
+                          )}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-                <div className={`${glass} rounded-3xl p-5 border-t-2 border-t-violet-400`}>
-                  <div className="text-xs font-bold uppercase text-violet-300">Proyección Total al 100%</div>
-                  <div className="text-3xl font-black mt-2 text-violet-300">{fmt(resumenSocio.proyeccion)}</div>
-                  <div className="text-xs text-slate-400 mt-1">Stock vivo restante: {fmt(resumenSocio.stockVivo)}</div>
+
+                <div className={`${glass} rounded-3xl p-5 overflow-hidden`}>
+                  <div className="text-xs font-black uppercase tracking-wider text-cyan-300 mb-3">
+                    Tabla Global · Mi Recolección y Beneficio Obtenido
+                  </div>
+                  <table className="w-full text-sm">
+                    <tbody className="divide-y divide-white/10">
+                      <tr>
+                        <td className="py-2.5 text-slate-400 font-semibold">Total Recolectado</td>
+                        <td className="py-2.5 text-right font-black text-base text-cyan-300">{fmt(resumenSocio.recolectado)}</td>
+                      </tr>
+                      <tr>
+                        <td className="py-2.5 text-slate-400 font-semibold">Beneficio Limpio Obtenido</td>
+                        <td className={`py-2.5 text-right font-black text-base ${resumenSocio.limpio >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          {fmt(resumenSocio.limpio)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
-              {/* Barra Personal de Break-Even */}
-              {resumenSocio.invertido > 0 && (
-                <div className={`${glass} rounded-3xl p-5`}>
-                  <div className="flex flex-wrap justify-between items-center gap-2 mb-2 text-sm font-bold">
-                    {resumenSocio.invertido > resumenSocio.recolectado ? (
-                      <span className="text-amber-400">
-                        ⏳ Te faltan {fmt(resumenSocio.invertido - resumenSocio.recolectado)} para alcanzar el Break-Even de todos tus lotes
-                      </span>
-                    ) : (
-                      <span className="text-emerald-400">
-                        🔥 ¡Break-Even Personal Superado en +{fmt(resumenSocio.recolectado - resumenSocio.invertido)} limpios!
-                      </span>
-                    )}
-                    <span className="text-cyan-300">
-                      {((resumenSocio.recolectado / resumenSocio.invertido) * 100).toFixed(1)}% recuperado
-                    </span>
-                  </div>
-                  <div className="w-full h-3 rounded-full bg-slate-800 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-700 ${
-                        resumenSocio.recolectado >= resumenSocio.invertido
-                          ? 'bg-gradient-to-r from-emerald-500 to-cyan-400'
-                          : 'bg-gradient-to-r from-amber-500 to-cyan-400'
-                      }`}
-                      style={{ width: `${Math.min(100, (resumenSocio.recolectado / resumenSocio.invertido) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Lotes antiguos sin propietario */}
               {lotesHuerfanos.length > 0 && (
                 <div className={`${glass} rounded-2xl p-4 border-amber-400/40 flex flex-wrap items-center justify-between gap-3`}>
                   <span className="text-xs font-bold text-amber-300">
@@ -900,7 +882,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Crear Lote + Pestañas Activos / Archivados */}
               <div className={`${glass} rounded-3xl p-4 flex flex-col md:flex-row items-center justify-between gap-3`}>
                 <div className="flex bg-black/30 p-1 rounded-2xl border border-white/10">
                   <button
@@ -927,14 +908,13 @@ export default function App() {
                   />
                   <button
                     type="submit"
-                    className="px-5 py-2 rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-500 text-white font-black text-xs flex items-center gap-1.5 shrink-0"
+                    className="px-5 py-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-white font-black text-xs flex items-center gap-1.5 shrink-0"
                   >
                     <Plus className="w-4 h-4" /> Crear Lote
                   </button>
                 </form>
               </div>
 
-              {/* Grid de Tarjetas Ricas de Lotes */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {misLotes
                   .filter((l) => (loteSubTab === 'archivados' ? l.archivado : !l.archivado))
@@ -955,7 +935,7 @@ export default function App() {
                             <h3 className="text-xl font-black mt-2">{l.nombre}</h3>
                           </div>
                           <span className={`px-2.5 py-1 rounded-xl text-[10px] font-black ${superado ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                            {superado ? '🔥 AMORTIZADO' : '⏳ EN CURSO'}
+                            {superado ? '🔥 BREAK-EVEN OK' : '⏳ EN CURSO'}
                           </span>
                         </div>
 
@@ -969,7 +949,7 @@ export default function App() {
                             <div className="font-black text-sm text-cyan-300 mt-0.5">{fmt(m.recolectado)}</div>
                           </div>
                           <div className={`p-2.5 rounded-2xl border ${m.limpioReal >= 0 ? 'bg-emerald-500/10 border-emerald-400/20' : 'bg-amber-500/10 border-amber-400/20'}`}>
-                            <div className="text-[10px] text-slate-300 uppercase font-bold">Limpio</div>
+                            <div className="text-[10px] text-slate-300 uppercase font-bold">Beneficio</div>
                             <div className={`font-black text-sm mt-0.5 ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                               {fmt(m.limpioReal)}
                             </div>
@@ -997,291 +977,398 @@ export default function App() {
             </div>
           ) : (
             // ==========================================
-            // INTERIOR DEL LOTE (HERO COMPLETO + 4 TARJETAS + BREAK-EVEN LUMINOSO)
+            // INTERIOR DEL LOTE CON LAS 2 TABLAS FINANCIERAS ARRIBA
             // ==========================================
             (() => {
               const m = calcularMetricasLote(selectedLote);
               const superado = m.recolectado >= m.invertidoTotal && m.invertidoTotal > 0;
               const ventasDelLote = ventas.filter((v) => v.loteId === selectedLote.id);
 
+              const staleCount = m.prods.filter((p) => {
+                const st = ventasPorProd[p.id]?.uds || 0;
+                if ((Number(p.unidadesCompradas) || 0) - st <= 0) return false;
+                const ref = p.lastRelistAt || p.creadoEn;
+                return ref && Math.floor((Date.now() - new Date(ref).getTime()) / 86400000) >= 12;
+              }).length;
+
+              const filteredProds = m.prods.filter((p) => {
+                const matchText = (p.nombre || '').toLowerCase().includes(loteSearch.toLowerCase());
+                if (!matchText) return false;
+                if (!onlyStale) return true;
+                const st = ventasPorProd[p.id]?.uds || 0;
+                if ((Number(p.unidadesCompradas) || 0) - st <= 0) return false;
+                const ref = p.lastRelistAt || p.creadoEn;
+                return ref && Math.floor((Date.now() - new Date(ref).getTime()) / 86400000) >= 12;
+              });
+
               return (
-                <div className="space-y-6">
-                  {/* 1. CABECERA HERO DEL LOTE */}
-                  <div className={`${glass} rounded-3xl p-6 relative overflow-hidden`}>
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            onClick={() => setSelectedLoteId(null)}
-                            className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold flex items-center gap-1.5"
-                          >
-                            <ArrowLeft className="w-4 h-4" /> Volver a Mis Lotes
-                          </button>
-                          <span className="px-3 py-1 rounded-xl text-xs font-black bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
-                            [{String(selectedLote.creadoPor || selectedLote.propietario || 'M')[0].toUpperCase()}] Creado por {selectedLote.creadoPor || selectedLote.propietario}
-                          </span>
-                          <span className={`px-3 py-1 rounded-xl text-xs font-black ${superado ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'}`}>
-                            {superado ? '🔥 BREAK-EVEN SUPERADO' : '⏳ EN RECUPERACIÓN'}
-                          </span>
-                        </div>
+                <div className="space-y-5">
+                  {/* 1. BARRA DE TÍTULO Y ACCIONES DEL LOTE */}
+                  <div className={`${glass} rounded-3xl px-5 py-4 flex flex-wrap items-center justify-between gap-4`}>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        onClick={() => setSelectedLoteId(null)}
+                        className="px-4 py-2 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <ArrowLeft className="w-4 h-4" /> Volver
+                      </button>
 
-                        {renamingLote ? (
-                          <div className="flex items-center gap-2 pt-1">
-                            <input
-                              value={tempLoteName}
-                              onChange={(e) => setTempLoteName(e.target.value)}
-                              className="bg-black/40 border border-cyan-400 rounded-xl px-3 py-1.5 text-xl font-black"
-                            />
-                            <button
-                              onClick={async () => {
-                                if (tempLoteName.trim()) {
-                                  await updateDoc(doc(db, 'lotes', selectedLote.id), { nombre: tempLoteName.trim() });
-                                }
-                                setRenamingLote(false);
-                              }}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs"
-                            >
-                              Guardar
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 pt-1">
-                            <h2 className="text-2xl sm:text-3xl font-black">{selectedLote.nombre}</h2>
-                            <button onClick={() => setRenamingLote(true)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10">
-                              <Edit3 className="w-4 h-4 text-slate-400" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Controles rápidos del lote */}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-1.5 bg-black/30 px-3 py-1.5 rounded-2xl border border-white/10">
-                          <span className="text-xs text-slate-400 font-bold">Envío Prov (€):</span>
+                      {renamingLote ? (
+                        <div className="flex items-center gap-2">
                           <input
-                            type="number"
-                            step="0.01"
-                            value={envioProvInput}
-                            onChange={(e) => setEnvioProvInput(e.target.value)}
-                            className="w-16 bg-transparent font-black text-sm outline-none text-right"
+                            value={tempLoteName}
+                            onChange={(e) => setTempLoteName(e.target.value)}
+                            className="bg-black/40 border border-cyan-400 rounded-xl px-3 py-1.5 text-lg font-black"
                           />
                           <button
-                            onClick={() => updateDoc(doc(db, 'lotes', selectedLote.id), { gastoEnvioProveedor: Number(envioProvInput) || 0 })}
-                            className="px-2.5 py-1 rounded-lg bg-indigo-500 text-white font-bold text-xs"
+                            onClick={async () => {
+                              if (tempLoteName.trim()) {
+                                await updateDoc(doc(db, 'lotes', selectedLote.id), { nombre: tempLoteName.trim() });
+                              }
+                              setRenamingLote(false);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs"
                           >
                             OK
                           </button>
                         </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-xl sm:text-2xl font-black">{selectedLote.nombre}</h2>
+                          <button onClick={() => setRenamingLote(true)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10">
+                            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
+                          </button>
+                        </div>
+                      )}
 
-                        <select
-                          value={selectedLote.propietario || currentUser}
-                          onChange={(e) => updateDoc(doc(db, 'lotes', selectedLote.id), { propietario: e.target.value })}
-                          className="bg-[#0d1326] border border-white/15 rounded-2xl px-3 py-2 text-xs font-bold"
-                        >
-                          <option value="miguel">Socio: Miguel</option>
-                          <option value="esteban">Socio: Esteban</option>
-                        </select>
-
-                        <button
-                          onClick={() => {
-                            setPresetGastoCat('destacar');
-                            setActiveTab('caja');
-                          }}
-                          className="px-3 py-2 rounded-2xl bg-violet-500/20 text-violet-300 border border-violet-400/30 text-xs font-bold flex items-center gap-1"
-                        >
-                          <Sparkles className="w-3.5 h-3.5" /> + Destacar
-                        </button>
-
-                        <button
-                          onClick={() => updateDoc(doc(db, 'lotes', selectedLote.id), { archivado: !selectedLote.archivado })}
-                          className="px-3 py-2 rounded-2xl bg-white/10 hover:bg-white/15 text-xs font-bold flex items-center gap-1"
-                        >
-                          <Archive className="w-3.5 h-3.5" /> {selectedLote.archivado ? 'Desarchivar' : 'Archivar'}
-                        </button>
-
-                        <button
-                          onClick={async () => {
-                            if (!window.confirm(`¿Eliminar lote "${selectedLote.nombre}"?`)) return;
-                            await deleteDoc(doc(db, 'lotes', selectedLote.id));
-                            setSelectedLoteId(null);
-                          }}
-                          className="p-2 rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-400/25"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2. LAS 4 TARJETAS GRANDES LUMINOSAS DEL LOTE */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <div className={`${glass} rounded-3xl p-5 border-t-2 border-t-slate-300`}>
-                      <div className="text-xs font-bold uppercase text-slate-400">Invertido Total Lote</div>
-                      <div className="text-3xl font-black mt-2">{fmt(m.invertidoTotal)}</div>
-                      <div className="text-xs text-slate-400 mt-1.5">
-                        Prendas: {fmt(m.invPrendas)} · Envío Prov: {fmt(m.envio)}
-                      </div>
-                    </div>
-
-                    <div className={`${glass} rounded-3xl p-5 border-t-2 border-t-cyan-400`}>
-                      <div className="text-xs font-bold uppercase text-cyan-400">Recolectado / Ganado Bruto</div>
-                      <div className="text-3xl font-black mt-2 text-cyan-300">{fmt(m.recolectado)}</div>
-                      <div className="text-xs text-slate-400 mt-1.5">
-                        {m.udsVendidas} de {m.udsCompradas} uds vendidas ({m.udsCompradas > 0 ? ((m.udsVendidas / m.udsCompradas) * 100).toFixed(0) : 0}%)
-                      </div>
-                    </div>
-
-                    <div className={`${glass} rounded-3xl p-5 border-t-2 ${m.limpioReal >= 0 ? 'border-t-emerald-400' : 'border-t-amber-400'}`}>
-                      <div className="text-xs font-bold uppercase text-emerald-400">Beneficio Limpio Actual</div>
-                      <div className={`text-3xl font-black mt-2 ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                        {fmt(m.limpioReal)}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-1.5">
-                        ROI actual sobre inversión: <strong className="text-white">{m.roi.toFixed(1)}%</strong>
-                      </div>
-                    </div>
-
-                    <div className={`${glass} rounded-3xl p-5 border-t-2 border-t-violet-400`}>
-                      <div className="text-xs font-bold uppercase text-violet-300">Proyección al 100%</div>
-                      <div className="text-3xl font-black mt-2 text-violet-300">{fmt(m.proyeccion100)}</div>
-                      <div className="text-xs text-slate-400 mt-1.5">
-                        {m.udsStock} uds en stock valoradas en {fmt(m.valorStockVivo)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 3. BARRA LUMINOSA DE PUNTO DE EQUILIBRIO (BREAK-EVEN) DEL LOTE */}
-                  <div className={`${glass} rounded-3xl p-6 border ${superado ? 'border-emerald-400/35' : 'border-amber-400/35'}`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                      <div className="text-base sm:text-lg font-black">
-                        {m.faltaBreakEven > 0 ? (
-                          <span className="text-amber-400">
-                            ⏳ Te faltan {fmt(m.faltaBreakEven)} para conseguir el Break-Even de este lote
-                          </span>
-                        ) : (
-                          <span className="text-emerald-400">
-                            🔥 ¡Break-Even Conseguido! Llevas +{fmt(m.limpioReal)} de beneficio limpio puro
-                          </span>
-                        )}
-                      </div>
-                      <span className="px-3 py-1 rounded-xl bg-black/30 border border-white/10 text-sm font-black text-cyan-300">
-                        {fmt(m.recolectado)} / {fmt(m.invertidoTotal)} ({m.breakEvenPct.toFixed(1)}%)
+                      <span className="px-2.5 py-1 rounded-xl text-[11px] font-black bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                        [{String(selectedLote.creadoPor || selectedLote.propietario || 'M')[0].toUpperCase()}] {selectedLote.creadoPor || selectedLote.propietario}
                       </span>
                     </div>
-                    <div className="w-full h-4 rounded-full bg-slate-900 p-0.5 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-700 ${
-                          superado
-                            ? 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400 shadow-[0_0_20px_rgba(16,185,129,0.65)]'
-                            : 'bg-gradient-to-r from-amber-500 via-orange-400 to-cyan-400 shadow-[0_0_18px_rgba(251,191,36,0.5)]'
-                        }`}
-                        style={{ width: `${Math.min(100, m.breakEvenPct)}%` }}
-                      />
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center gap-2 bg-black/30 px-3 py-1.5 rounded-2xl border border-white/10">
+                        <span className="text-xs text-slate-400">Envío Prov (€):</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={envioProvInput}
+                          onChange={(e) => setEnvioProvInput(e.target.value)}
+                          className="w-16 bg-black/40 border border-white/10 rounded-xl px-2 py-1 font-black text-xs text-center outline-none"
+                        />
+                        <button
+                          onClick={() => updateDoc(doc(db, 'lotes', selectedLote.id), { gastoEnvioProveedor: Number(envioProvInput) || 0 })}
+                          className="px-3 py-1 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs"
+                        >
+                          Guardar
+                        </button>
+                      </div>
+
+                      <select
+                        value={selectedLote.propietario || currentUser}
+                        onChange={(e) => updateDoc(doc(db, 'lotes', selectedLote.id), { propietario: e.target.value })}
+                        className="bg-[#0d1326] border border-white/15 rounded-2xl px-3 py-2 text-xs font-bold"
+                      >
+                        <option value="miguel">Socio: Miguel</option>
+                        <option value="esteban">Socio: Esteban</option>
+                      </select>
+
+                      <button
+                        onClick={() => {
+                          setPresetGastoCat('destacar');
+                          setActiveTab('caja');
+                        }}
+                        className="px-3 py-2 rounded-2xl bg-violet-500/20 text-violet-300 border border-violet-400/30 text-xs font-bold flex items-center gap-1"
+                        title="Añadir gasto de destacar en La Caja"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" /> + Destacar
+                      </button>
+
+                      <button
+                        onClick={() => updateDoc(doc(db, 'lotes', selectedLote.id), { archivado: !selectedLote.archivado })}
+                        className="p-2 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10"
+                        title={selectedLote.archivado ? 'Desarchivar lote' : 'Archivar lote'}
+                      >
+                        <Archive className="w-4 h-4 text-slate-300" />
+                      </button>
+
+                      <button
+                        onClick={async () => {
+                          if (!window.confirm(`¿Eliminar lote "${selectedLote.nombre}"?`)) return;
+                          await deleteDoc(doc(db, 'lotes', selectedLote.id));
+                          setSelectedLoteId(null);
+                        }}
+                        className="p-2 rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-400/25"
+                        title="Eliminar lote"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
 
-                  {/* 4. AÑADIR ARTÍCULO AL LOTE */}
+                  {/* 2. LAS 2 TABLAS FINANCIERAS DEL LOTE (INVERSIÓN / BREAK-EVEN + RECOLECCIÓN / BENEFICIO) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    {/* TABLA 1: LO INVERTIDO Y CUÁNTO QUEDA PARA EL BREAK-EVEN */}
+                    <div className={`${glass} rounded-3xl overflow-hidden border ${superado ? 'border-emerald-400/30' : 'border-amber-400/30'}`}>
+                      <div className="px-5 py-3.5 bg-white/[0.03] border-b border-white/10 flex items-center justify-between">
+                        <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                          1. Tabla de Inversión y Break-Even
+                        </span>
+                        <span className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black ${superado ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                          {superado ? '🔥 INVERSIÓN RECUPERADA' : '⏳ RECUPERANDO INVERSIÓN'}
+                        </span>
+                      </div>
+
+                      <table className="w-full text-sm">
+                        <thead className="text-[11px] uppercase text-slate-400 bg-black/20 border-b border-white/10">
+                          <tr>
+                            <th className="py-2.5 px-5 text-left">Concepto</th>
+                            <th className="py-2.5 px-3 text-left">Detalle</th>
+                            <th className="py-2.5 px-5 text-right">Importe</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          <tr className="hover:bg-white/[0.02]">
+                            <td className="py-3.5 px-5 font-bold">Total Invertido</td>
+                            <td className="py-3.5 px-3 text-xs text-slate-400">
+                              Prendas: {fmt(m.invPrendas)} + Envío: {fmt(m.envio)}
+                            </td>
+                            <td className="py-3.5 px-5 text-right font-black text-base text-white">
+                              {fmt(m.invertidoTotal)}
+                            </td>
+                          </tr>
+
+                          <tr className="hover:bg-white/[0.02]">
+                            <td className="py-3.5 px-5 font-bold">Queda para Break-Even</td>
+                            <td className="py-3.5 px-3 text-xs text-slate-400">
+                              {m.faltaBreakEven > 0 ? 'Para volver a tener lo invertido' : 'Inversión cubierta al 100%'}
+                            </td>
+                            <td className="py-3.5 px-5 text-right font-black text-base">
+                              {m.faltaBreakEven > 0 ? (
+                                <span className="text-amber-400">Faltan {fmt(m.faltaBreakEven)}</span>
+                              ) : (
+                                <span className="text-emerald-400">0,00 € (¡Conseguido!)</span>
+                              )}
+                            </td>
+                          </tr>
+
+                          <tr className="bg-black/20">
+                            <td colSpan={3} className="py-3 px-5">
+                              <div className="flex justify-between text-xs font-bold mb-1.5">
+                                <span className="text-slate-300">Progreso Break-Even ({fmt(m.recolectado)} de {fmt(m.invertidoTotal)})</span>
+                                <span className={superado ? 'text-emerald-400 font-black' : 'text-amber-300 font-black'}>
+                                  {m.breakEvenPct.toFixed(1)}%
+                                </span>
+                              </div>
+                              <div className="w-full h-2.5 rounded-full bg-slate-900 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-700 ${
+                                    superado
+                                      ? 'bg-gradient-to-r from-emerald-500 to-cyan-400'
+                                      : 'bg-gradient-to-r from-amber-500 to-cyan-400'
+                                  }`}
+                                  style={{ width: `${Math.min(100, m.breakEvenPct)}%` }}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* TABLA 2: CUÁNTO SE HA RECOLECTADO Y CUÁNTO BENEFICIO SE HA OBTENIDO */}
+                    <div className={`${glass} rounded-3xl overflow-hidden border border-cyan-400/25`}>
+                      <div className="px-5 py-3.5 bg-white/[0.03] border-b border-white/10 flex items-center justify-between">
+                        <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
+                          2. Tabla de Recolección y Beneficio Obtenido
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-black bg-cyan-500/15 text-cyan-300">
+                          ROI: {m.roi.toFixed(1)}%
+                        </span>
+                      </div>
+
+                      <table className="w-full text-sm">
+                        <thead className="text-[11px] uppercase text-slate-400 bg-black/20 border-b border-white/10">
+                          <tr>
+                            <th className="py-2.5 px-5 text-left">Concepto</th>
+                            <th className="py-2.5 px-3 text-left">Rendimiento</th>
+                            <th className="py-2.5 px-5 text-right">Importe</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          <tr className="hover:bg-white/[0.02]">
+                            <td className="py-3.5 px-5 font-bold">Total Recolectado</td>
+                            <td className="py-3.5 px-3 text-xs text-slate-400">
+                              {m.udsVendidas} de {m.udsCompradas} uds vendidas ({m.udsCompradas > 0 ? ((m.udsVendidas / m.udsCompradas) * 100).toFixed(0) : 0}%)
+                            </td>
+                            <td className="py-3.5 px-5 text-right font-black text-base text-cyan-300">
+                              {fmt(m.recolectado)}
+                            </td>
+                          </tr>
+
+                          <tr className="hover:bg-white/[0.02]">
+                            <td className="py-3.5 px-5 font-bold">Beneficio Obtenido</td>
+                            <td className="py-3.5 px-3 text-xs text-slate-400">
+                              {m.limpioReal >= 0 ? 'Ganancia limpia real sobre el lote' : 'En fase de amortización'}
+                            </td>
+                            <td className={`py-3.5 px-5 text-right font-black text-base ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                              {m.limpioReal >= 0 ? `+${fmt(m.limpioReal)}` : fmt(m.limpioReal)}
+                            </td>
+                          </tr>
+
+                          <tr className="bg-black/20">
+                            <td className="py-3 px-5 text-xs font-bold text-violet-300">
+                              Proyección Total al 100%
+                            </td>
+                            <td className="py-3 px-3 text-xs text-slate-400">
+                              {m.udsStock} uds disp. ({fmt(m.valorStockVivo)} en stock)
+                            </td>
+                            <td className="py-3 px-5 text-right font-black text-sm text-violet-300">
+                              {m.proyeccion100 >= 0 ? `+${fmt(m.proyeccion100)}` : fmt(m.proyeccion100)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* 3. BARRA HORIZONTAL + AÑADIR ARTÍCULO AL LOTE */}
                   <form onSubmit={crearProducto} className={`${glass} rounded-3xl p-5 space-y-3`}>
-                    <h3 className="font-black text-sm uppercase tracking-wider text-cyan-300">
-                      + Añadir Artículo a {selectedLote.nombre}
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-indigo-300">+ Añadir Artículo al Lote</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPlantillaFields(!showPlantillaFields)}
+                        className="px-3.5 py-1.5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold"
+                      >
+                        + Plantilla Título/Descripción
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
+                      <label className="lg:col-span-2 px-4 py-2.5 rounded-2xl bg-black/35 hover:bg-black/50 border border-white/15 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5 text-indigo-300" />
+                        {pFoto ? 'Foto Lista ✓' : 'Subir Foto'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            if (e.target.files?.[0]) setPFoto(await compressImg(e.target.files[0]));
+                          }}
+                        />
+                      </label>
+
                       <input
-                        placeholder="Modelo / Prenda *"
+                        placeholder="Modelo (ej. Nike Vomero 5)"
                         value={pNombre}
                         onChange={(e) => setPNombre(e.target.value)}
                         required
-                        className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-sm"
+                        className="lg:col-span-3 bg-black/35 border border-white/15 rounded-2xl px-4 py-2.5 text-sm"
+                      />
+                      <input
+                        placeholder="Tallas (ej. 41:2, 42:3)"
+                        value={pTallas}
+                        onChange={(e) => setPTallas(e.target.value)}
+                        className="lg:col-span-2 bg-black/35 border border-white/15 rounded-2xl px-3.5 py-2.5 text-sm"
                       />
                       <input
                         type="number"
                         min="1"
-                        placeholder="Uds Compradas"
+                        placeholder="Uds"
                         value={pUds}
                         onChange={(e) => setPUds(e.target.value)}
-                        className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-sm"
+                        className="lg:col-span-1 bg-black/35 border border-white/15 rounded-2xl px-3 py-2.5 text-sm text-center"
                       />
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Coste Ud (€) *"
+                        placeholder="Compra €"
                         value={pCoste}
                         onChange={(e) => setPCoste(e.target.value)}
                         required
-                        className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-sm"
+                        className="lg:col-span-1 bg-black/35 border border-white/15 rounded-2xl px-3 py-2.5 text-sm"
                       />
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Venta Obj (€) *"
+                        placeholder="Venta €"
                         value={pVentaObj}
                         onChange={(e) => setPVentaObj(e.target.value)}
                         required
-                        className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-sm"
+                        className="lg:col-span-1 bg-black/35 border border-white/15 rounded-2xl px-3 py-2.5 text-sm"
                       />
-                      <input
-                        placeholder="Tallas ej: 41:2, 42:3"
-                        value={pTallas}
-                        onChange={(e) => setPTallas(e.target.value)}
-                        className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-sm"
-                      />
+                      <button
+                        type="submit"
+                        className="lg:col-span-2 py-2.5 px-4 rounded-2xl bg-gradient-to-r from-indigo-500 to-cyan-400 text-white font-black text-xs shadow-lg hover:opacity-95"
+                      >
+                        + Subir Stock
+                      </button>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-1">
-                      <input
-                        placeholder="Título anuncio Vinted (opcional)"
-                        value={pTituloVinted}
-                        onChange={(e) => setPTituloVinted(e.target.value)}
-                        className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs"
-                      />
-                      <input
-                        placeholder="Descripción anuncio Vinted (opcional)"
-                        value={pDescVinted}
-                        onChange={(e) => setPDescVinted(e.target.value)}
-                        className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs"
-                      />
-                      <div className="flex items-center gap-2 justify-end">
-                        <label className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold cursor-pointer">
-                          {pFoto ? '📷 Foto lista' : '📷 Subir Foto'}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              if (e.target.files?.[0]) setPFoto(await compressImg(e.target.files[0]));
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="submit"
-                          className="px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 text-slate-950 font-black text-xs"
-                        >
-                          Guardar Prenda
-                        </button>
+
+                    {showPlantillaFields && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                        <input
+                          placeholder="Título para copiar en Vinted..."
+                          value={pTituloVinted}
+                          onChange={(e) => setPTituloVinted(e.target.value)}
+                          className="bg-black/35 border border-white/15 rounded-2xl px-4 py-2 text-xs"
+                        />
+                        <input
+                          placeholder="Descripción para copiar en Vinted..."
+                          value={pDescVinted}
+                          onChange={(e) => setPDescVinted(e.target.value)}
+                          className="bg-black/35 border border-white/15 rounded-2xl px-4 py-2 text-xs"
+                        />
                       </div>
-                    </div>
+                    )}
                   </form>
 
-                  {/* 5. TABLA DE PRODUCTOS DEL LOTE */}
-                  <div className={`${glass} rounded-3xl p-5 overflow-x-auto`}>
+                  {/* 4. TABLA DE ARTÍCULOS DEL LOTE */}
+                  <div className={`${glass} rounded-3xl p-5 space-y-4 overflow-x-auto`}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-2 bg-black/35 border border-white/10 rounded-2xl px-3.5 py-2">
+                          <Search className="w-3.5 h-3.5 text-slate-400" />
+                          <input
+                            placeholder="Filtrar artículo..."
+                            value={loteSearch}
+                            onChange={(e) => setLoteSearch(e.target.value)}
+                            className="bg-transparent text-xs outline-none w-40"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setOnlyStale(!onlyStale)}
+                          className={`px-3.5 py-2 rounded-2xl text-xs font-bold border flex items-center gap-1.5 ${
+                            onlyStale
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                              : 'bg-black/30 text-slate-300 border-white/10'
+                          }`}
+                        >
+                          <Clock className="w-3.5 h-3.5" /> +12d Resubir ({staleCount})
+                        </button>
+                      </div>
+                      <span className="text-xs text-slate-400 font-semibold">{filteredProds.length} modelos</span>
+                    </div>
+
                     <table className="w-full text-sm text-left">
-                      <thead className="text-xs uppercase text-slate-400 border-b border-white/10">
+                      <thead className="text-[11px] uppercase text-slate-400 border-b border-white/10">
                         <tr>
-                          <th className="py-3 px-2">Prenda / Tallas</th>
-                          <th className="py-3 px-2">Comp / Vend / Stock</th>
-                          <th className="py-3 px-2">Coste Ud</th>
-                          <th className="py-3 px-2">Obj. Venta</th>
-                          <th className="py-3 px-2">Recolectado</th>
-                          <th className="py-3 px-2">Balance Prenda</th>
+                          <th className="py-3 px-2">Artículo / Tallas</th>
+                          <th className="py-3 px-2">Compra</th>
+                          <th className="py-3 px-2">Objetivo</th>
+                          <th className="py-3 px-2 text-center">Comp / Vend</th>
+                          <th className="py-3 px-2 text-center">Disp</th>
+                          <th className="py-3 px-2">Ingresado</th>
                           <th className="py-3 px-2 text-right">Acciones</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5">
-                        {m.prods.map((p) => {
+                        {filteredProds.map((p) => {
                           const comp = Number(p.unidadesCompradas) || 0;
                           const st = ventasPorProd[p.id] || { uds: 0, ingresado: 0 };
                           const stock = Math.max(0, comp - st.uds);
-                          const invP = comp * (Number(p.precioCompra) || 0);
-                          const balP = st.ingresado - invP;
                           const refDate = p.lastRelistAt || p.creadoEn;
                           const diasSinMov = refDate ? Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000) : 0;
                           const estancado = stock > 0 && diasSinMov >= 12;
@@ -1291,18 +1378,18 @@ export default function App() {
                               <td className="py-3.5 px-2">
                                 <div className="flex items-center gap-3">
                                   {p.foto ? (
-                                    <img src={p.foto} alt="" className="w-11 h-11 rounded-xl object-cover border border-white/15" />
+                                    <img src={p.foto} alt="" className="w-11 h-11 rounded-2xl object-cover border border-white/15" />
                                   ) : (
-                                    <div className="w-11 h-11 rounded-xl bg-white/5 flex items-center justify-center text-xs text-slate-500">IMG</div>
+                                    <div className="w-11 h-11 rounded-2xl bg-white/5 flex items-center justify-center text-[10px] text-slate-500">IMG</div>
                                   )}
                                   <div>
-                                    <div className="font-bold flex items-center gap-2">
+                                    <div className="font-black flex items-center gap-2">
                                       {p.nombre}
                                       {estancado && (
                                         <button
                                           onClick={() => updateDoc(doc(db, 'productos', p.id), { lastRelistAt: new Date().toISOString() })}
                                           className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 text-[10px] font-black"
-                                          title="Clic para marcar como resubido hoy"
+                                          title="Marcar como resubido hoy"
                                         >
                                           🕒 +{diasSinMov}d · Resubir
                                         </button>
@@ -1327,63 +1414,59 @@ export default function App() {
                                   </div>
                                 </div>
                               </td>
-                              <td className="py-3.5 px-2">
+                              <td className="py-3.5 px-2 font-semibold">{fmt(p.precioCompra)}</td>
+                              <td className="py-3.5 px-2 font-black">{fmt(p.precioVentaObjetivo)}</td>
+                              <td className="py-3.5 px-2 text-center">
                                 <button
-                                  onClick={() =>
-                                    setEditProdModal({
-                                      ...p,
-                                      tallasText: stringifyTallas(p.tallas)
-                                    })
-                                  }
-                                  className="px-2.5 py-1 rounded-xl bg-black/35 border border-white/10 text-xs font-bold hover:border-cyan-400"
+                                  onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl hover:bg-white/10 font-black text-xs"
+                                  title="Editar unidades compradas"
                                 >
-                                  {comp} / <span className="text-cyan-300">{st.uds}</span> /{' '}
-                                  <span className={stock > 0 ? 'text-emerald-400' : 'text-rose-400'}>{stock} disp</span>
+                                  {comp} / {st.uds} <Edit3 className="w-3 h-3 text-indigo-400" />
                                 </button>
                               </td>
-                              <td className="py-3.5 px-2">{fmt(p.precioCompra)}</td>
-                              <td className="py-3.5 px-2 text-cyan-300 font-bold">{fmt(p.precioVentaObjetivo)}</td>
-                              <td className="py-3.5 px-2 font-bold">{fmt(st.ingresado)}</td>
-                              <td className={`py-3.5 px-2 font-black ${balP >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                {fmt(balP)}
+                              <td className="py-3.5 px-2 text-center">
+                                <span className={`px-2.5 py-1 rounded-full text-xs font-black ${
+                                  stock > 0 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-500/20 text-rose-400'
+                                }`}>
+                                  {stock}
+                                </span>
                               </td>
+                              <td className="py-3.5 px-2 font-black text-cyan-400">{fmt(st.ingresado)}</td>
                               <td className="py-3.5 px-2">
                                 <div className="flex items-center justify-end gap-1.5">
-                                  {stock > 0 && (
+                                  {stock > 0 ? (
                                     <button
                                       onClick={() => abrirVenta(p)}
-                                      className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs"
+                                      className="px-4 py-1.5 rounded-2xl bg-gradient-to-r from-indigo-500 to-cyan-500 text-white font-black text-xs shadow"
                                     >
                                       Vender
                                     </button>
-                                  )}
-                                  {(p.tituloVinted || p.descripcionVinted) && (
-                                    <button
-                                      onClick={() => setPlantillaModal(p)}
-                                      className="p-1.5 rounded-xl bg-violet-500/20 text-violet-300"
-                                      title="Copiar plantilla Vinted"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
+                                  ) : (
+                                    <span className="px-3.5 py-1.5 rounded-2xl bg-white/5 text-slate-500 font-bold text-xs">
+                                      Agotado
+                                    </span>
                                   )}
                                   <button
-                                    onClick={() => duplicarProducto(p)}
-                                    className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20"
-                                    title="Duplicar prenda"
+                                    onClick={() => setPlantillaModal(p)}
+                                    className="p-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10"
+                                    title="Plantilla Vinted"
                                   >
-                                    <Plus className="w-3.5 h-3.5" />
+                                    <Copy className="w-3.5 h-3.5 text-slate-300" />
                                   </button>
                                   <button
-                                    onClick={() =>
-                                      setEditProdModal({
-                                        ...p,
-                                        tallasText: stringifyTallas(p.tallas)
-                                      })
-                                    }
-                                    className="p-1.5 rounded-xl bg-cyan-500/15 text-cyan-300"
-                                    title="Editar unidades / precios"
+                                    onClick={() => duplicarProducto(p)}
+                                    className="p-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10"
+                                    title="Duplicar prenda"
                                   >
-                                    <Edit3 className="w-3.5 h-3.5" />
+                                    <Plus className="w-3.5 h-3.5 text-slate-300" />
+                                  </button>
+                                  <button
+                                    onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })}
+                                    className="p-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10"
+                                    title="Editar producto y unidades"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5 text-cyan-300" />
                                   </button>
                                   <button
                                     onClick={async () => {
@@ -1391,9 +1474,9 @@ export default function App() {
                                         await deleteDoc(doc(db, 'productos', p.id));
                                       }
                                     }}
-                                    className="p-1.5 rounded-xl bg-rose-500/15 text-rose-400"
+                                    className="p-2 rounded-full bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/20"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <Trash2 className="w-3.5 h-3.5 text-rose-400" />
                                   </button>
                                 </div>
                               </td>
@@ -1404,26 +1487,26 @@ export default function App() {
                     </table>
                   </div>
 
-                  {/* 6. HISTORIAL DE VENTAS DE ESTE LOTE (CON EDITAR Y ANULAR) */}
+                  {/* 5. HISTORIAL DE VENTAS DEL LOTE */}
                   <div className={`${glass} rounded-3xl p-5`}>
-                    <h3 className="font-black text-base mb-3">
-                      Historial de Ventas de este Lote ({ventasDelLote.length})
+                    <h3 className="text-xs font-black uppercase tracking-wider text-indigo-300 mb-3">
+                      Historial de Ventas del Lote ({ventasDelLote.length})
                     </h3>
                     {ventasDelLote.length === 0 ? (
                       <p className="text-xs text-slate-400">Todavía no hay ventas registradas en este lote.</p>
                     ) : (
-                      <div className="space-y-2">
+                      <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                         {ventasDelLote.map((v) => (
-                          <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-black/25 border border-white/10 text-xs sm:text-sm">
+                          <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-2xl bg-black/25 border border-white/10 text-xs sm:text-sm">
                             <div>
-                              <span className="font-bold">{v.productoNombre}</span>
+                              <span className="font-black">{v.productoNombre}</span>
                               {v.talla && <span className="ml-2 px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-xs">Talla {v.talla}</span>}
                               <span className="text-xs text-slate-400 ml-2">
-                                · {(v.fecha || '').slice(0, 10)} · {v.cuentaNombre || 'Manual'}
+                                · {v.cuentaNombre || 'Manual'} · {(v.fecha || '').slice(0, 10)}
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
-                              <span className="font-black text-emerald-400">{fmt(v.precioVenta)}</span>
+                              <span className="font-black text-cyan-400 mr-1">{fmt(v.precioVenta)}</span>
                               <button
                                 onClick={() =>
                                   setEditVentaModal({
@@ -1434,13 +1517,13 @@ export default function App() {
                                     nuevaTalla: v.talla || ''
                                   })
                                 }
-                                className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 font-bold text-xs"
+                                className="px-3 py-1 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 font-bold text-xs"
                               >
                                 Editar
                               </button>
                               <button
                                 onClick={() => anularVenta(v)}
-                                className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 font-bold text-xs"
+                                className="px-3 py-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-bold text-xs"
                               >
                                 Anular
                               </button>
@@ -1455,9 +1538,6 @@ export default function App() {
             })()
           )
         ) : (
-          // ==========================================
-          // PANELES DE LA CAJA, MULTICUENTAS Y ADMIN
-          // ==========================================
           <VaultPanels
             activeTab={activeTab}
             setActiveTab={setActiveTab}
@@ -1550,7 +1630,7 @@ export default function App() {
         })}
       </nav>
 
-      {/* MODAL SPOTLIGHT GLOBAL (CTRL + K) */}
+      {/* MODAL SPOTLIGHT GLOBAL */}
       {spotlightOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-start justify-center p-4 pt-20">
           <div className={`${glass} w-full max-w-2xl rounded-3xl p-5 space-y-4`}>
@@ -1746,7 +1826,6 @@ export default function App() {
               required
             />
 
-            {/* Selector directo de Unidades Compradas con - / + */}
             <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-between">
               <div>
                 <div className="text-xs font-black uppercase text-cyan-300">Unidades Compradas</div>
