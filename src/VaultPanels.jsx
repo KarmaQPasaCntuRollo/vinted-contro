@@ -1,8 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import {
-  TrendingUp, Wallet, Sparkles, Calendar, ChevronLeft, ChevronRight,
+  TrendingUp, Sparkles, Calendar, ChevronLeft, ChevronRight,
   Award, Layers, Plus, Trash2, Edit3, ShieldCheck, Smartphone,
-  Copy, Eye, EyeOff, KeyRound, Download, Upload, RefreshCw, CheckCircle2, AlertTriangle
+  Copy, Eye, EyeOff, KeyRound, Download, Upload, RefreshCw
 } from 'lucide-react';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid
@@ -29,7 +29,6 @@ const getMonday = (d) => {
 
 export default function VaultPanels({
   activeTab,
-  setActiveTab,
   darkMode,
   currentUser,
   lotes,
@@ -54,24 +53,24 @@ export default function VaultPanels({
   onExportJSON,
   onImportJSON,
   presetGastoCat,
+  presetLoteId,
   clearPresetGastoCat
 }) {
-  // Selector Maestro de Periodo en La Caja
   const todayISO = new Date().toISOString().slice(0, 10);
-  const [periodMode, setPeriodMode] = useState('mensual'); // 'semanal' | 'mensual' | 'anual' | 'historico'
-  const [selectedMonth, setSelectedMonth] = useState(todayISO.slice(0, 7)); // YYYY-MM
+  const [periodMode, setPeriodMode] = useState('mensual');
+  const [selectedMonth, setSelectedMonth] = useState(todayISO.slice(0, 7));
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
-  const [loteTableMode, setLoteTableMode] = useState('periodo'); // 'periodo' | 'historico'
+  const [loteTableMode, setLoteTableMode] = useState('periodo');
 
-  // Meta mensual editable
   const [editingMeta, setEditingMeta] = useState(false);
   const [metaInput, setMetaInput] = useState(metaMensual || 1000);
 
-  // Formulario Gastos a Parte
+  // Formulario Gastos a Parte (con soporte de Lote vinculado)
   const [gConcepto, setGConcepto] = useState('');
   const [gImporte, setGImporte] = useState('');
   const [gCategoria, setGCategoria] = useState(presetGastoCat || 'destacar');
+  const [gLoteId, setGLoteId] = useState(presetLoteId || '');
   const [gPagadoPor, setGPagadoPor] = useState(currentUser || 'miguel');
   const [gFecha, setGFecha] = useState(todayISO);
   const [editingGasto, setEditingGasto] = useState(null);
@@ -79,9 +78,10 @@ export default function VaultPanels({
   React.useEffect(() => {
     if (presetGastoCat) {
       setGCategoria(presetGastoCat);
+      if (presetLoteId) setGLoteId(presetLoteId);
       clearPresetGastoCat && clearPresetGastoCat();
     }
-  }, [presetGastoCat, clearPresetGastoCat]);
+  }, [presetGastoCat, presetLoteId, clearPresetGastoCat]);
 
   // Formulario Multicuentas
   const [showCuentaForm, setShowCuentaForm] = useState(false);
@@ -101,11 +101,9 @@ export default function VaultPanels({
   });
   const [visiblePass, setVisiblePass] = useState({});
 
-  // Admin: cambio de contraseñas
   const [newPassMiguel, setNewPassMiguel] = useState('');
   const [newPassEsteban, setNewPassEsteban] = useState('');
 
-  // Rango de fechas activo del Selector Maestro
   const periodRange = useMemo(() => {
     if (periodMode === 'historico') {
       return { start: '2000-01-01', end: '2099-12-31', label: 'Histórico Completo' };
@@ -128,7 +126,6 @@ export default function VaultPanels({
         label: `Año ${selectedYear}`
       };
     }
-    // Semanal
     const start = new Date(weekStart);
     const end = new Date(weekStart);
     end.setDate(end.getDate() + 6);
@@ -152,7 +149,6 @@ export default function VaultPanels({
     }
   };
 
-  // Mapas rápidos
   const lotesMap = useMemo(() => {
     const m = {};
     lotes.forEach((l) => { m[l.id] = l; });
@@ -165,22 +161,23 @@ export default function VaultPanels({
     return m;
   }, [productos]);
 
-  // Cálculos Globales Históricos + Periodo + Socios
+  // Destacados históricos y por lote (sin duplicar entre lote.gastoDestacados legacy y gastos_generales)
   const metrics = useMemo(() => {
-    // Histórico total
     const invPrendasHist = productos.reduce(
       (acc, p) => acc + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0),
       0
     );
     const invEnviosHist = lotes.reduce((acc, l) => acc + (Number(l.gastoEnvioProveedor) || 0), 0);
+    const invDestacadosLegacyLote = lotes.reduce((acc, l) => acc + (Number(l.gastoDestacados) || 0), 0);
     const gastosAparteHist = gastosGenerales.reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
-    const inversionTotalGlobal = invPrendasHist + invEnviosHist + gastosAparteHist;
+
+    // Gastos generales ya incluye todos los destacados guardados en gastos_generales (tengan loteId o no)
+    const inversionTotalGlobal = invPrendasHist + invEnviosHist + invDestacadosLegacyLote + gastosAparteHist;
 
     const facturacionGlobal = ventas.reduce((acc, v) => acc + (Number(v.precioVenta) || 0), 0);
     const beneficioNetoGlobal = facturacionGlobal - inversionTotalGlobal;
     const breakEvenPctGlobal = inversionTotalGlobal > 0 ? (facturacionGlobal / inversionTotalGlobal) * 100 : 0;
 
-    // Filtrado por periodo seleccionado
     const ventasPeriodo = ventas.filter((v) => {
       const f = (v.fecha || '').slice(0, 10);
       return f >= periodRange.start && f <= periodRange.end;
@@ -201,17 +198,23 @@ export default function VaultPanels({
 
     const lotesActivosEnPeriodo = new Set(ventasPeriodo.map((v) => v.loteId).filter(Boolean)).size;
 
-    // Rendimiento Individual por Socio (Protagonista)
     const calcSocio = (socio) => {
       const lotesSocio = lotes.filter((l) => (l.propietario || '').toLowerCase() === socio);
       const loteIds = new Set(lotesSocio.map((l) => l.id));
       const prodsSocio = productos.filter((p) => loteIds.has(p.loteId));
 
-      const invLotesAll =
+      const invPrendasEnvioSocio =
         prodsSocio.reduce((a, p) => a + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0), 0) +
-        lotesSocio.reduce((a, l) => a + (Number(l.gastoEnvioProveedor) || 0), 0);
-      const gastosPagadosAll = gastosGenerales
-        .filter((g) => (g.pagadoPor || '').toLowerCase() === socio)
+        lotesSocio.reduce((a, l) => a + (Number(l.gastoEnvioProveedor) || 0) + (Number(l.gastoDestacados) || 0), 0);
+
+      // Todos los gastos en gastos_generales imputables al socio (si tiene loteId va al dueño del lote; si no, a pagadoPor)
+      const gastosImputadosSocioAll = gastosGenerales
+        .filter((g) => {
+          if (g.loteId && lotesMap[g.loteId]) {
+            return (lotesMap[g.loteId].propietario || '').toLowerCase() === socio;
+          }
+          return (g.pagadoPor || '').toLowerCase() === socio;
+        })
         .reduce((a, g) => a + (Number(g.importe) || 0), 0);
 
       const ventasSocioAll = ventas.filter((v) => {
@@ -219,9 +222,8 @@ export default function VaultPanels({
         return l ? (l.propietario || '').toLowerCase() === socio : (v.vendedor || '').toLowerCase() === socio;
       });
       const factAll = ventasSocioAll.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
-      const netoAll = factAll - invLotesAll - gastosPagadosAll;
+      const netoAll = factAll - invPrendasEnvioSocio - gastosImputadosSocioAll;
 
-      // En el periodo seleccionado
       const ventasSocioPer = ventasPeriodo.filter((v) => {
         const l = lotesMap[v.loteId];
         return l ? (l.propietario || '').toLowerCase() === socio : (v.vendedor || '').toLowerCase() === socio;
@@ -232,13 +234,18 @@ export default function VaultPanels({
         return a + (v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0));
       }, 0);
       const gastosPer = gastosPeriodo
-        .filter((g) => (g.pagadoPor || '').toLowerCase() === socio)
+        .filter((g) => {
+          if (g.loteId && lotesMap[g.loteId]) {
+            return (lotesMap[g.loteId].propietario || '').toLowerCase() === socio;
+          }
+          return (g.pagadoPor || '').toLowerCase() === socio;
+        })
         .reduce((a, g) => a + (Number(g.importe) || 0), 0);
       const netoPer = factPer - costePer - gastosPer;
 
       return {
         lotesCount: lotesSocio.length,
-        invTotal: invLotesAll + gastosPagadosAll,
+        invTotal: invPrendasEnvioSocio + gastosImputadosSocioAll,
         factAll,
         netoAll,
         factPer,
@@ -250,7 +257,6 @@ export default function VaultPanels({
     const miguel = calcSocio('miguel');
     const esteban = calcSocio('esteban');
 
-    // Desglose categorías Gastos a Parte (en periodo y global)
     const gastosPorCat = {};
     CATS_GASTO.forEach((c) => { gastosPorCat[c.id] = 0; });
     const baseGastosLista = periodMode === 'historico' ? gastosGenerales : gastosPeriodo;
@@ -258,8 +264,10 @@ export default function VaultPanels({
       const cat = CATS_GASTO.some((c) => c.id === g.categoria) ? g.categoria : 'otros';
       gastosPorCat[cat] += Number(g.importe) || 0;
     });
+    if (periodMode === 'historico') {
+      gastosPorCat.destacar += invDestacadosLegacyLote;
+    }
 
-    // Gráfica sincronizada con el periodo
     let chartData = [];
     if (periodMode === 'semanal') {
       const dias = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -268,12 +276,14 @@ export default function VaultPanels({
         d.setDate(d.getDate() + i);
         const iso = d.toISOString().slice(0, 10);
         const vDia = ventasPeriodo.filter((v) => (v.fecha || '').slice(0, 10) === iso);
+        const gDia = gastosPeriodo.filter((g) => (g.fecha || '').slice(0, 10) === iso);
         const ing = vDia.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
+        const gastoD = gDia.reduce((a, g) => a + (Number(g.importe) || 0), 0);
         const ben = vDia.reduce((a, v) => {
           const p = prodMap[v.productoId];
           const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
           return a + ((Number(v.precioVenta) || 0) - c);
-        }, 0);
+        }, 0) - gastoD;
         chartData.push({ name: `${dias[i]} ${d.getDate()}`, Ingresos: Number(ing.toFixed(2)), Beneficio: Number(ben.toFixed(2)) });
       }
     } else if (periodMode === 'mensual') {
@@ -282,12 +292,14 @@ export default function VaultPanels({
       for (let day = 1; day <= totalDays; day++) {
         const iso = `${selectedMonth}-${String(day).padStart(2, '0')}`;
         const vDia = ventasPeriodo.filter((v) => (v.fecha || '').slice(0, 10) === iso);
+        const gDia = gastosPeriodo.filter((g) => (g.fecha || '').slice(0, 10) === iso);
         const ing = vDia.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
+        const gastoD = gDia.reduce((a, g) => a + (Number(g.importe) || 0), 0);
         const ben = vDia.reduce((a, v) => {
           const p = prodMap[v.productoId];
           const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
           return a + ((Number(v.precioVenta) || 0) - c);
-        }, 0);
+        }, 0) - gastoD;
         chartData.push({ name: String(day).padStart(2, '0'), Ingresos: Number(ing.toFixed(2)), Beneficio: Number(ben.toFixed(2)) });
       }
     } else if (periodMode === 'anual') {
@@ -295,12 +307,14 @@ export default function VaultPanels({
       meses.forEach((nom, idx) => {
         const pref = `${selectedYear}-${String(idx + 1).padStart(2, '0')}`;
         const vMes = ventasPeriodo.filter((v) => (v.fecha || '').startsWith(pref));
+        const gMes = gastosPeriodo.filter((g) => (g.fecha || '').startsWith(pref));
         const ing = vMes.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
+        const gastoM = gMes.reduce((a, g) => a + (Number(g.importe) || 0), 0);
         const ben = vMes.reduce((a, v) => {
           const p = prodMap[v.productoId];
           const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
           return a + ((Number(v.precioVenta) || 0) - c);
-        }, 0);
+        }, 0) - gastoM;
         chartData.push({ name: nom, Ingresos: Number(ing.toFixed(2)), Beneficio: Number(ben.toFixed(2)) });
       });
     } else {
@@ -313,6 +327,11 @@ export default function VaultPanels({
         grouped[ym].Ingresos += Number(v.precioVenta) || 0;
         grouped[ym].Beneficio += (Number(v.precioVenta) || 0) - c;
       });
+      gastosGenerales.forEach((g) => {
+        const ym = (g.fecha || todayISO).slice(0, 7);
+        if (!grouped[ym]) grouped[ym] = { Ingresos: 0, Beneficio: 0 };
+        grouped[ym].Beneficio -= Number(g.importe) || 0;
+      });
       chartData = Object.keys(grouped)
         .sort()
         .map((ym) => ({
@@ -322,7 +341,6 @@ export default function VaultPanels({
         }));
     }
 
-    // Ranking Top Artículos (en el periodo o histórico)
     const rankingMap = {};
     ventasPeriodo.forEach((v) => {
       const key = v.productoId || v.productoNombre || 'Item';
@@ -338,7 +356,6 @@ export default function VaultPanels({
       .sort((a, b) => b.limpio - a.limpio)
       .slice(0, 5);
 
-    // Beneficio de este mes actual para la tarjeta Meta Mensual
     const currentYM = todayISO.slice(0, 7);
     const ventasMesActual = ventas.filter((v) => (v.fecha || '').startsWith(currentYM));
     const gastosMesActual = gastosGenerales.filter((g) => (g.fecha || '').startsWith(currentYM));
@@ -355,6 +372,7 @@ export default function VaultPanels({
       beneficioNetoGlobal,
       breakEvenPctGlobal,
       ventasPeriodo,
+      gastosPeriodoFiltered: gastosPeriodo,
       gastosPeriodo: baseGastosLista,
       facturacionPeriodo,
       costePrendasVendidasPeriodo,
@@ -377,10 +395,13 @@ export default function VaultPanels({
   const handleSubmitGasto = (e) => {
     e.preventDefault();
     if (!gConcepto.trim() || !gImporte) return;
+    const loteAsociado = gLoteId ? lotesMap[gLoteId] : null;
     const payload = {
       concepto: gConcepto.trim(),
       importe: Number(gImporte),
       categoria: gCategoria,
+      loteId: gLoteId || '',
+      loteNombre: loteAsociado?.nombre || '',
       pagadoPor: gPagadoPor,
       fecha: gFecha || todayISO
     };
@@ -392,6 +413,7 @@ export default function VaultPanels({
     }
     setGConcepto('');
     setGImporte('');
+    setGLoteId('');
   };
 
   const startEditGasto = (g) => {
@@ -399,6 +421,7 @@ export default function VaultPanels({
     setGConcepto(g.concepto || '');
     setGImporte(g.importe || '');
     setGCategoria(g.categoria || 'destacar');
+    setGLoteId(g.loteId || '');
     setGPagadoPor(g.pagadoPor || currentUser);
     setGFecha((g.fecha || todayISO).slice(0, 10));
   };
@@ -424,9 +447,6 @@ export default function VaultPanels({
     setShowCuentaForm(false);
   };
 
-  // ==========================================
-  // PESTAÑA: LA CAJA
-  // ==========================================
   if (activeTab === 'caja') {
     const faltaBreakEvenGlobal = Math.max(0, metrics.inversionTotalGlobal - metrics.facturacionGlobal);
     const superavitGlobal = Math.max(0, metrics.facturacionGlobal - metrics.inversionTotalGlobal);
@@ -434,13 +454,13 @@ export default function VaultPanels({
 
     return (
       <div className="space-y-6 animate-fadeIn">
-        {/* 1. PATRIMONIO ACUMULADO GLOBAL + BARRA LUMINOSA BREAK-EVEN GLOBAL */}
+        {/* 1. PATRIMONIO ACUMULADO GLOBAL */}
         <div className={`${cardGlass} rounded-3xl p-6 relative overflow-hidden`}>
           <div className="absolute -top-24 -right-24 w-72 h-72 bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
             <div>
               <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">
-                Acumulado Histórico Total · Todos los Lotes + Gastos a Parte
+                Acumulado Histórico Total · Todos los Lotes + Destacados + Gastos a Parte
               </span>
               <h2 className="text-2xl font-black mt-1">Patrimonio Global del Negocio</h2>
             </div>
@@ -462,7 +482,6 @@ export default function VaultPanels({
             </div>
           </div>
 
-          {/* Barra Global de Break-Even */}
           <div className="p-4 rounded-2xl bg-black/25 border border-white/10">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-sm">
               <span className="font-bold flex items-center gap-2">
@@ -554,12 +573,12 @@ export default function VaultPanels({
           </div>
 
           <div className={`${cardGlass} rounded-3xl p-5 border-t-2 border-t-amber-400`}>
-            <div className="text-xs font-bold uppercase text-amber-400">Coste Prendas + Gastos a Parte</div>
+            <div className="text-xs font-bold uppercase text-amber-400">Coste Prendas + Destacar / Gastos</div>
             <div className="text-3xl font-black mt-2 text-amber-300">
               {fmt(metrics.costePrendasVendidasPeriodo + metrics.totalGastosPeriodo)}
             </div>
             <div className="text-xs text-slate-400 mt-2">
-              Prendas vendidas: {fmt(metrics.costePrendasVendidasPeriodo)} · Gastos: {fmt(metrics.totalGastosPeriodo)}
+              Prendas: {fmt(metrics.costePrendasVendidasPeriodo)} · Destacar/Gastos: {fmt(metrics.totalGastosPeriodo)}
             </div>
           </div>
 
@@ -569,11 +588,10 @@ export default function VaultPanels({
               {fmt(metrics.beneficioLimpioPeriodo)}
             </div>
             <div className="text-xs text-slate-400 mt-2">
-              Margen real descontando coste unitario y gastos del periodo
+              Descontando coste de prenda, destacados y gastos del periodo
             </div>
           </div>
 
-          {/* Meta Mensual Editable */}
           <div className={`${cardGlass} rounded-3xl p-5 border-t-2 border-t-violet-400`}>
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase text-violet-300">🎯 Meta Beneficio Este Mes</span>
@@ -614,9 +632,8 @@ export default function VaultPanels({
           </div>
         </div>
 
-        {/* 4. PROTAGONISMO DE CADA SOCIO (MIGUEL VS ESTEBAN) + DATO CONJUNTO 50% / 50% */}
+        {/* 4. PROTAGONISMO DE CADA SOCIO + DATO CONJUNTO 50/50 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Tarjeta Protagonista MIGUEL */}
           <div className={`${cardGlass} lg:col-span-5 rounded-3xl p-6 border-l-4 border-l-cyan-400`}>
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3">
@@ -645,12 +662,11 @@ export default function VaultPanels({
               </div>
             </div>
             <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-white/10">
-              <span>Histórico Lotes Miguel: Inv. {fmt(metrics.miguel.invTotal)}</span>
+              <span>Histórico Miguel (incl. destacar): Inv. {fmt(metrics.miguel.invTotal)}</span>
               <span className="font-bold text-white">Neto Total: {fmt(metrics.miguel.netoAll)}</span>
             </div>
           </div>
 
-          {/* Tarjeta Protagonista ESTEBAN */}
           <div className={`${cardGlass} lg:col-span-5 rounded-3xl p-6 border-l-4 border-l-emerald-400`}>
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-3">
@@ -679,12 +695,11 @@ export default function VaultPanels({
               </div>
             </div>
             <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-white/10">
-              <span>Histórico Lotes Esteban: Inv. {fmt(metrics.esteban.invTotal)}</span>
+              <span>Histórico Esteban (incl. destacar): Inv. {fmt(metrics.esteban.invTotal)}</span>
               <span className="font-bold text-white">Neto Total: {fmt(metrics.esteban.netoAll)}</span>
             </div>
           </div>
 
-          {/* Dato Conjunto Referencia 50% / 50% */}
           <div className={`${cardGlass} lg:col-span-2 rounded-3xl p-5 flex flex-col justify-between border border-indigo-400/25`}>
             <div>
               <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300">
@@ -710,7 +725,7 @@ export default function VaultPanels({
                 <h3 className="font-black text-lg flex items-center gap-2">
                   <TrendingUp className="w-5 h-5 text-cyan-400" /> Evolución · {periodRange.label}
                 </h3>
-                <p className="text-xs text-slate-400">Ingresos brutos vs. Beneficio sobre coste de prenda</p>
+                <p className="text-xs text-slate-400">Ingresos brutos vs. Beneficio limpio real (descontando gastos/destacados)</p>
               </div>
             </div>
             <div className="h-64 w-full">
@@ -744,7 +759,6 @@ export default function VaultPanels({
             </div>
           </div>
 
-          {/* Ranking Top Modelos */}
           <div className={`${cardGlass} rounded-3xl p-6`}>
             <h3 className="font-black text-lg flex items-center gap-2 mb-4">
               <Award className="w-5 h-5 text-amber-400" /> Top Artículos ({periodMode})
@@ -772,15 +786,15 @@ export default function VaultPanels({
           </div>
         </div>
 
-        {/* 6. GASTOS A PARTE (DESTACAR, MÓVILES, EMBALAJE, OTROS) */}
+        {/* 6. DESGLOSE DE GASTOS A PARTE Y DESTACADOS (CON VÍNCULO A LOTES) */}
         <div className={`${cardGlass} rounded-3xl p-6`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
             <div>
               <h3 className="font-black text-xl flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-violet-400" /> Desglose de Gastos a Parte
+                <Sparkles className="w-5 h-5 text-violet-400" /> Desglose de Gastos a Parte y Destacados
               </h3>
               <p className="text-xs text-slate-400">
-                Gastos al destacar en Vinted, compra de móviles/SIMs, bolsas y precinto
+                Si vinculas un gasto al destacar a un lote, se sumará también automáticamente a la inversión y cuentas de ese lote
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -800,7 +814,6 @@ export default function VaultPanels({
             </div>
           </div>
 
-          {/* 4 Tarjetas de Categorías */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
             {CATS_GASTO.map((c) => (
               <div key={c.id} className="p-4 rounded-2xl bg-black/25 border border-white/10">
@@ -810,11 +823,10 @@ export default function VaultPanels({
             ))}
           </div>
 
-          {/* Formulario Añadir / Editar Gasto */}
-          <form onSubmit={handleSubmitGasto} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 mb-5 p-4 rounded-2xl bg-black/20 border border-white/10">
+          <form onSubmit={handleSubmitGasto} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 mb-5 p-4 rounded-2xl bg-black/20 border border-white/10">
             <input
               type="text"
-              placeholder="Concepto (ej: Destacar armario / iPhone SE)"
+              placeholder="Concepto (ej: Destacar Vomero / Móvil)"
               value={gConcepto}
               onChange={(e) => setGConcepto(e.target.value)}
               className="lg:col-span-2 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm"
@@ -836,6 +848,17 @@ export default function VaultPanels({
             >
               {CATS_GASTO.map((c) => (
                 <option key={c.id} value={c.id}>{c.label}</option>
+              ))}
+            </select>
+            <select
+              value={gLoteId}
+              onChange={(e) => setGLoteId(e.target.value)}
+              className="bg-[#0d1326] border border-violet-400/30 rounded-xl px-3 py-2 text-sm text-violet-200"
+              title="Vincular opcionalmente a un lote para reflejarlo en sus cuentas"
+            >
+              <option value="">Sin lote (General)</option>
+              {lotes.map((l) => (
+                <option key={l.id} value={l.id}>Lote: {l.nombre}</option>
               ))}
             </select>
             <select
@@ -862,17 +885,26 @@ export default function VaultPanels({
             </div>
           </form>
 
-          {/* Lista de Gastos */}
           {metrics.gastosPeriodo.length > 0 && (
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
               {metrics.gastosPeriodo.map((g) => {
                 const catObj = CATS_GASTO.find((c) => c.id === g.categoria) || CATS_GASTO[3];
+                const nombreLote = g.loteId ? (lotesMap[g.loteId]?.nombre || g.loteNombre || 'Lote') : null;
                 return (
                   <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-black/25 border border-white/10 text-sm">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${catObj.badge}`}>
                         {catObj.label}
                       </span>
+                      {nombreLote && (
+                        <button
+                          type="button"
+                          onClick={() => g.loteId && onOpenLote(g.loteId)}
+                          className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/30"
+                        >
+                          📦 {nombreLote}
+                        </button>
+                      )}
                       <span className="font-bold">{g.concepto}</span>
                       <span className="text-xs text-slate-400">· {g.pagadoPor} · {(g.fecha || '').slice(0, 10)}</span>
                     </div>
@@ -892,11 +924,11 @@ export default function VaultPanels({
           )}
         </div>
 
-        {/* 7. TABLA RESUMEN DE TODOS LOS LOTES (EN PERIODO VS HISTÓRICO) */}
+        {/* 7. TABLA RESUMEN DE TODOS LOS LOTES (CONTANDO DESTACADOS DEL LOTE) */}
         <div className={`${cardGlass} rounded-3xl p-6`}>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h3 className="font-black text-lg flex items-center gap-2">
-              <Layers className="w-5 h-5 text-cyan-400" /> Aportación por Lotes
+              <Layers className="w-5 h-5 text-cyan-400" /> Aportación por Lotes (incluyendo Gastos de Destacar)
             </h3>
             <div className="flex bg-black/30 p-1 rounded-xl border border-white/10 text-xs font-bold">
               <button
@@ -920,7 +952,8 @@ export default function VaultPanels({
                 <tr>
                   <th className="py-3 px-3">Lote</th>
                   <th className="py-3 px-3">Socio</th>
-                  <th className="py-3 px-3">Inversión Total Lote</th>
+                  <th className="py-3 px-3">✨ Destacados</th>
+                  <th className="py-3 px-3">Inversión Total (c/ Destacar)</th>
                   <th className="py-3 px-3">{loteTableMode === 'periodo' ? 'Facturado Periodo' : 'Recolectado Total'}</th>
                   <th className="py-3 px-3">{loteTableMode === 'periodo' ? 'Limpio Periodo' : 'Balance Neto Lote'}</th>
                 </tr>
@@ -928,18 +961,35 @@ export default function VaultPanels({
               <tbody className="divide-y divide-white/5">
                 {lotes.map((l) => {
                   const prodsL = productos.filter((p) => p.loteId === l.id);
+                  const gastosLoteAll = gastosGenerales.filter((g) => g.loteId === l.id);
+                  const destacadosHistLote =
+                    (Number(l.gastoDestacados) || 0) +
+                    gastosLoteAll.reduce((a, g) => a + (Number(g.importe) || 0), 0);
+
                   const invL =
                     prodsL.reduce((a, p) => a + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0), 0) +
-                    (Number(l.gastoEnvioProveedor) || 0);
+                    (Number(l.gastoEnvioProveedor) || 0) +
+                    destacadosHistLote;
+
                   const ventasFuente = loteTableMode === 'periodo'
                     ? metrics.ventasPeriodo.filter((v) => v.loteId === l.id)
                     : ventas.filter((v) => v.loteId === l.id);
+
+                  const gastosLotePeriodo = metrics.gastosPeriodoFiltered
+                    .filter((g) => g.loteId === l.id)
+                    .reduce((a, g) => a + (Number(g.importe) || 0), 0);
+
                   const factL = ventasFuente.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
                   const costeVendL = ventasFuente.reduce((a, v) => {
                     const p = prodMap[v.productoId];
                     return a + (v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0));
                   }, 0);
-                  const netoMostrar = loteTableMode === 'periodo' ? factL - costeVendL : factL - invL;
+
+                  const netoMostrar = loteTableMode === 'periodo'
+                    ? factL - costeVendL - gastosLotePeriodo
+                    : factL - invL;
+
+                  const destMostrar = loteTableMode === 'periodo' ? gastosLotePeriodo : destacadosHistLote;
 
                   return (
                     <tr
@@ -949,7 +999,8 @@ export default function VaultPanels({
                     >
                       <td className="py-3 px-3 font-bold text-cyan-300">{l.nombre}</td>
                       <td className="py-3 px-3 capitalize">{l.propietario || 'Sin asignar'}</td>
-                      <td className="py-3 px-3">{fmt(invL)}</td>
+                      <td className="py-3 px-3 font-bold text-violet-300">{fmt(destMostrar)}</td>
+                      <td className="py-3 px-3 font-semibold">{fmt(invL)}</td>
                       <td className="py-3 px-3 font-bold text-cyan-300">{fmt(factL)} ({ventasFuente.length} uds)</td>
                       <td className={`py-3 px-3 font-black ${netoMostrar >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                         {fmt(netoMostrar)}
@@ -962,7 +1013,7 @@ export default function VaultPanels({
           </div>
         </div>
 
-        {/* 8. REGISTRO GLOBAL DE VENTAS (CON EDITAR Y ANULAR) */}
+        {/* 8. REGISTRO GLOBAL DE VENTAS */}
         <div className={`${cardGlass} rounded-3xl p-6`}>
           <h3 className="font-black text-lg mb-4">
             Registro Global de Ventas ({metrics.ventasPeriodo.length} en {periodRange.label})
@@ -1004,9 +1055,6 @@ export default function VaultPanels({
     );
   }
 
-  // ==========================================
-  // PESTAÑA: MULTICUENTAS + SEMÁFORO DAC7
-  // ==========================================
   if (activeTab === 'multicuentas') {
     const yearActual = String(new Date().getFullYear());
     return (
@@ -1147,13 +1195,9 @@ export default function VaultPanels({
     );
   }
 
-  // ==========================================
-  // PESTAÑA: ADMIN (CLAVES, CSV, BACKUP JSON, LOGS)
-  // ==========================================
   return (
     <div className="space-y-6 animate-fadeIn">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Seguridad de Accesos */}
         <div className={`${cardGlass} rounded-3xl p-6 space-y-4`}>
           <h3 className="font-black text-lg flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-cyan-400" /> Contraseñas de Acceso (50/50)
@@ -1202,7 +1246,6 @@ export default function VaultPanels({
           </div>
         </div>
 
-        {/* Copias de Seguridad .JSON y Excel .CSV */}
         <div className={`${cardGlass} rounded-3xl p-6 space-y-4`}>
           <h3 className="font-black text-lg flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-emerald-400" /> Copias de Seguridad y Mantenimiento
@@ -1234,7 +1277,6 @@ export default function VaultPanels({
         </div>
       </div>
 
-      {/* Registro de Auditoría */}
       <div className={`${cardGlass} rounded-3xl p-6`}>
         <h3 className="font-black text-lg mb-4">Historial de Actividad Reciente</h3>
         <div className="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs">
