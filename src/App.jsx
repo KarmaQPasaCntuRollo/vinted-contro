@@ -28,6 +28,13 @@ const db = getFirestore(app);
 const fmt = (n) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
 
+const CATS_EXTRA_LOTE = [
+  { id: 'destacar', label: '✨ Destacar Vinted', badge: 'bg-violet-500/15 text-violet-300 border-violet-400/30' },
+  { id: 'moviles', label: '📱 Móviles y SIMs', badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30' },
+  { id: 'embalaje', label: '📦 Embalaje / Bolsas', badge: 'bg-amber-500/15 text-amber-300 border-amber-400/30' },
+  { id: 'otros', label: '⚙️ Otro Gasto Extra', badge: 'bg-slate-500/15 text-slate-300 border-slate-400/30' }
+];
+
 const parseTallas = (txt) => {
   const res = {};
   if (!txt || !txt.trim()) return res;
@@ -65,6 +72,7 @@ const compressImg = (file) =>
   });
 
 export default function App() {
+  const todayISO = new Date().toISOString().slice(0, 10);
   const [currentUser, setCurrentUser] = useState(() => localStorage.getItem('vc_partner') || null);
   const [loginUser, setLoginUser] = useState('miguel');
   const [loginPass, setLoginPass] = useState('');
@@ -74,16 +82,18 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('lotes');
   const [selectedLoteId, setSelectedLoteId] = useState(null);
   const [loteSubTab, setLoteSubTab] = useState('activos');
-  const [presetGastoCat, setPresetGastoCat] = useState(null);
-  const [presetLoteId, setPresetLoteId] = useState('');
 
   // Filtros dentro del lote
   const [loteSearch, setLoteSearch] = useState('');
   const [onlyStale, setOnlyStale] = useState(false);
   const [showPlantillaFields, setShowPlantillaFields] = useState(false);
 
-  // Modal rápido de Gasto al Destacar dentro del Lote
-  const [destacarModal, setDestacarModal] = useState(null); // { id?, loteId, loteNombre, concepto, importe, fecha }
+  // Formulario integrado de Gastos Extra DENTRO del Lote
+  const [exConcepto, setExConcepto] = useState('');
+  const [exImporte, setExImporte] = useState('');
+  const [exCat, setExCat] = useState('destacar');
+  const [exFecha, setExFecha] = useState(todayISO);
+  const [editingExtraId, setEditingExtraId] = useState(null);
 
   // Datos Firestore
   const [lotes, setLotes] = useState([]);
@@ -117,7 +127,7 @@ export default function App() {
   const [vPrecio, setVPrecio] = useState('');
   const [vTalla, setVTalla] = useState('');
   const [vCuentaId, setVCuentaId] = useState('');
-  const [vFecha, setVFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [vFecha, setVFecha] = useState(todayISO);
   const [quickSearch, setQuickSearch] = useState('');
 
   const [editProdModal, setEditProdModal] = useState(null);
@@ -227,7 +237,6 @@ export default function App() {
     return map;
   }, [ventas]);
 
-  // Gastos vinculados por lote (destacados u otros gastos asignados a un lote concreto)
   const gastosPorLoteMap = useMemo(() => {
     const map = {};
     gastosGenerales.forEach((g) => {
@@ -238,7 +247,13 @@ export default function App() {
     return map;
   }, [gastosGenerales]);
 
-  // Cálculo integral de cada lote CONTANDO CON LOS GASTOS DE DESTACAR
+  // Gastos antiguos que se crearon en La Caja sin loteId (para poder asignarlos a un lote en 1 clic)
+  const gastosSinLote = useMemo(
+    () => gastosGenerales.filter((g) => !g.loteId),
+    [gastosGenerales]
+  );
+
+  // Cálculo de cada lote absorbiendo TODOS sus Gastos Extra para pasar beneficio 100% limpio a La Caja
   const calcularMetricasLote = (lote) => {
     const prods = productos.filter((p) => p.loteId === lote.id);
     const invPrendas = prods.reduce(
@@ -247,12 +262,11 @@ export default function App() {
     );
     const envio = Number(lote.gastoEnvioProveedor) || 0;
     const gastosLoteLista = gastosPorLoteMap[lote.id] || [];
-    const destacadosVinculados = gastosLoteLista.reduce((a, g) => a + (Number(g.importe) || 0), 0);
+    const extrasVinculados = gastosLoteLista.reduce((a, g) => a + (Number(g.importe) || 0), 0);
     const destacadosLegacy = Number(lote.gastoDestacados) || 0;
-    const gastoDestacarTotal = destacadosVinculados + destacadosLegacy;
+    const gastosExtraTotal = extrasVinculados + destacadosLegacy;
 
-    // El Total Invertido del Lote incluye Prendas + Envío Proveedor + Gastos de Destacar
-    const invertidoTotal = invPrendas + envio + gastoDestacarTotal;
+    const invertidoTotal = invPrendas + envio + gastosExtraTotal;
 
     let recolectado = 0;
     let udsCompradas = 0;
@@ -283,7 +297,7 @@ export default function App() {
       gastosLoteLista,
       invPrendas,
       envio,
-      gastoDestacarTotal,
+      gastosExtraTotal,
       invertidoTotal,
       recolectado,
       limpioReal,
@@ -304,37 +318,21 @@ export default function App() {
   );
   const lotesHuerfanos = useMemo(() => lotes.filter((l) => !l.propietario), [lotes]);
 
-  // Resumen personal del socio incluyendo también sus destacados generales sin lote si los hubiera
   const resumenSocio = useMemo(() => {
-    const base = misLotes.reduce(
+    return misLotes.reduce(
       (acc, l) => {
         const m = calcularMetricasLote(l);
         acc.invertido += m.invertidoTotal;
-        acc.destacados += m.gastoDestacarTotal;
+        acc.gastosExtra += m.gastosExtraTotal;
         acc.recolectado += m.recolectado;
         acc.limpio += m.limpioReal;
         acc.stockVivo += m.valorStockVivo;
         acc.proyeccion += m.proyeccion100;
         return acc;
       },
-      { invertido: 0, destacados: 0, recolectado: 0, limpio: 0, stockVivo: 0, proyeccion: 0 }
+      { invertido: 0, gastosExtra: 0, recolectado: 0, limpio: 0, stockVivo: 0, proyeccion: 0 }
     );
-
-    const destacadosSinLoteSocio = gastosGenerales
-      .filter(
-        (g) =>
-          !g.loteId &&
-          g.categoria === 'destacar' &&
-          (g.pagadoPor || '').toLowerCase() === currentUser
-      )
-      .reduce((a, g) => a + (Number(g.importe) || 0), 0);
-
-    base.destacados += destacadosSinLoteSocio;
-    base.invertido += destacadosSinLoteSocio;
-    base.limpio -= destacadosSinLoteSocio;
-    base.proyeccion -= destacadosSinLoteSocio;
-    return base;
-  }, [misLotes, productos, ventasPorProd, gastosPorLoteMap, gastosGenerales, currentUser]);
+  }, [misLotes, productos, ventasPorProd, gastosPorLoteMap]);
 
   const selectedLote = useMemo(
     () => lotes.find((l) => l.id === selectedLoteId) || null,
@@ -347,6 +345,9 @@ export default function App() {
       setTempLoteName(selectedLote.nombre || '');
       setLoteSearch('');
       setOnlyStale(false);
+      setEditingExtraId(null);
+      setExConcepto('');
+      setExImporte('');
     }
   }, [selectedLote]);
 
@@ -399,27 +400,29 @@ export default function App() {
     setSelectedLoteId(ref.id);
   };
 
-  // Guardar Gasto de Destacar directamente vinculado al lote (reflejado en Lote + en La Caja)
-  const guardarDestacarLote = async (e) => {
+  // Guardar o Editar Gasto Extra dentro del Lote actual
+  const guardarGastoExtraLote = async (e) => {
     e.preventDefault();
-    if (!destacarModal || !destacarModal.importe) return;
+    if (!selectedLote || !exConcepto.trim() || !exImporte) return;
     const payload = {
-      concepto: destacarModal.concepto.trim() || `Destacar (${destacarModal.loteNombre})`,
-      importe: Number(destacarModal.importe) || 0,
-      categoria: 'destacar',
-      loteId: destacarModal.loteId,
-      loteNombre: destacarModal.loteNombre,
-      pagadoPor: destacarModal.pagadoPor || currentUser,
-      fecha: destacarModal.fecha || new Date().toISOString().slice(0, 10)
+      concepto: exConcepto.trim(),
+      importe: Number(exImporte) || 0,
+      categoria: exCat,
+      loteId: selectedLote.id,
+      loteNombre: selectedLote.nombre,
+      pagadoPor: selectedLote.propietario || currentUser,
+      fecha: exFecha || todayISO
     };
-    if (destacarModal.id) {
-      await updateDoc(doc(db, 'gastos_generales', destacarModal.id), payload);
-      await addLog(`Editó gasto de destacar en ${destacarModal.loteNombre} (${fmt(payload.importe)})`);
+    if (editingExtraId) {
+      await updateDoc(doc(db, 'gastos_generales', editingExtraId), payload);
+      await addLog(`Editó gasto extra "${payload.concepto}" en ${selectedLote.nombre} (${fmt(payload.importe)})`);
+      setEditingExtraId(null);
     } else {
       await addDoc(collection(db, 'gastos_generales'), payload);
-      await addLog(`Añadió gasto de destacar en ${destacarModal.loteNombre} (${fmt(payload.importe)})`);
+      await addLog(`Añadió gasto extra "${payload.concepto}" en ${selectedLote.nombre} (${fmt(payload.importe)})`);
     }
-    setDestacarModal(null);
+    setExConcepto('');
+    setExImporte('');
   };
 
   const crearProducto = async (e) => {
@@ -482,7 +485,7 @@ export default function App() {
     setVPrecio(String(prod.precioVentaObjetivo || ''));
     setVTalla(preTalla || (tallasDisp[0] ? tallasDisp[0][0] : ''));
     setVCuentaId(cuentas[0]?.id || '');
-    setVFecha(new Date().toISOString().slice(0, 10));
+    setVFecha(todayISO);
   };
 
   const confirmarVenta = async (e) => {
@@ -512,7 +515,7 @@ export default function App() {
       dispositivo: cuentaObj?.dispositivo || '',
       vendedor: currentUser,
       estadoEnvio: 'pendiente',
-      fecha: vFecha || new Date().toISOString().slice(0, 10)
+      fecha: vFecha || todayISO
     });
 
     await updateDoc(doc(db, 'productos', prod.id), {
@@ -626,7 +629,7 @@ export default function App() {
     const blob = new Blob([rows.map((r) => r.join(';')).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `vinted_ventas_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `vinted_ventas_${todayISO}.csv`;
     a.click();
   };
 
@@ -635,7 +638,7 @@ export default function App() {
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `backup_vinted_control_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `backup_vinted_control_${todayISO}.json`;
     a.click();
   };
 
@@ -799,7 +802,7 @@ export default function App() {
                 setVentaModal({ prod: null, quickMode: true });
                 setQuickSearch('');
                 setVCuentaId(cuentas[0]?.id || '');
-                setVFecha(new Date().toISOString().slice(0, 10));
+                setVFecha(todayISO);
               }}
               className="px-3.5 py-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950 font-black text-xs flex items-center gap-1 shadow-lg"
             >
@@ -883,17 +886,17 @@ export default function App() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className={`${glass} rounded-3xl p-5 overflow-hidden`}>
                   <div className="text-xs font-black uppercase tracking-wider text-amber-300 mb-3">
-                    Tabla Global · Mi Inversión, Destacados y Break-Even ({misLotes.length} lotes)
+                    Tabla Global · Mi Inversión, Gastos Extra y Break-Even ({misLotes.length} lotes)
                   </div>
                   <table className="w-full text-sm">
                     <tbody className="divide-y divide-white/10">
                       <tr>
-                        <td className="py-2 text-slate-400 font-semibold">Total Invertido (incl. ✨ Destacados)</td>
+                        <td className="py-2 text-slate-400 font-semibold">Total Invertido (Prendas + Envíos + Extras)</td>
                         <td className="py-2 text-right font-black text-base">{fmt(resumenSocio.invertido)}</td>
                       </tr>
                       <tr>
-                        <td className="py-2 text-slate-400 font-semibold">Gastos al Destacar Acumulados</td>
-                        <td className="py-2 text-right font-black text-sm text-violet-300">{fmt(resumenSocio.destacados)}</td>
+                        <td className="py-2 text-slate-400 font-semibold">Gastos Extra en Mis Lotes (Destacar, Móviles...)</td>
+                        <td className="py-2 text-right font-black text-sm text-violet-300">{fmt(resumenSocio.gastosExtra)}</td>
                       </tr>
                       <tr>
                         <td className="py-2 text-slate-400 font-semibold">Falta para recuperar todo (Break-Even)</td>
@@ -913,7 +916,7 @@ export default function App() {
 
                 <div className={`${glass} rounded-3xl p-5 overflow-hidden`}>
                   <div className="text-xs font-black uppercase tracking-wider text-cyan-300 mb-3">
-                    Tabla Global · Mi Recolección y Beneficio Obtenido
+                    Tabla Global · Mi Recolección y Beneficio Limpio a Caja
                   </div>
                   <table className="w-full text-sm">
                     <tbody className="divide-y divide-white/10">
@@ -922,7 +925,7 @@ export default function App() {
                         <td className="py-2 text-right font-black text-base text-cyan-300">{fmt(resumenSocio.recolectado)}</td>
                       </tr>
                       <tr>
-                        <td className="py-2 text-slate-400 font-semibold">Beneficio Limpio (descontando Destacados)</td>
+                        <td className="py-2 text-slate-400 font-semibold">Beneficio Limpio Puro (pasa a La Caja)</td>
                         <td className={`py-2 text-right font-black text-base ${resumenSocio.limpio >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                           {fmt(resumenSocio.limpio)}
                         </td>
@@ -935,6 +938,55 @@ export default function App() {
                   </table>
                 </div>
               </div>
+
+              {/* Aviso si quedaba algún gasto antiguo sin lote asignado */}
+              {gastosSinLote.length > 0 && misLotes.length > 0 && (
+                <div className={`${glass} rounded-3xl p-4 border border-violet-400/40 space-y-2`}>
+                  <div className="text-xs font-black uppercase text-violet-300">
+                    Tienes {gastosSinLote.length} gasto(s) extra antiguos sin lote asignado — Asígnalos a un lote para dejar La Caja 100% limpia:
+                  </div>
+                  <div className="space-y-2">
+                    {gastosSinLote.map((g) => (
+                      <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 bg-black/30 px-3.5 py-2 rounded-2xl text-xs">
+                        <span>
+                          <strong>{g.concepto}</strong> ({fmt(g.importe)}) · {(g.fecha || '').slice(0, 10)}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              const lid = e.target.value;
+                              const lObj = lotes.find((x) => x.id === lid);
+                              if (lid && lObj) {
+                                updateDoc(doc(db, 'gastos_generales', g.id), {
+                                  loteId: lid,
+                                  loteNombre: lObj.nombre
+                                });
+                              }
+                            }}
+                            className="bg-[#0d1326] border border-violet-400/40 rounded-xl px-2.5 py-1 text-xs font-bold"
+                          >
+                            <option value="" disabled>Elegir lote destino...</option>
+                            {lotes.map((l) => (
+                              <option key={l.id} value={l.id}>{l.nombre} ({l.propietario})</option>
+                            ))}
+                          </select>
+                          <button
+                            onClick={() => {
+                              if (window.confirm('¿Eliminar este gasto antiguo?')) {
+                                deleteDoc(doc(db, 'gastos_generales', g.id));
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {lotesHuerfanos.length > 0 && (
                 <div className={`${glass} rounded-2xl p-4 border-amber-400/40 flex flex-wrap items-center justify-between gap-3`}>
@@ -1006,9 +1058,9 @@ export default function App() {
                               <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
                                 [{String(l.creadoPor || l.propietario || 'M')[0].toUpperCase()}] {l.creadoPor || l.propietario}
                               </span>
-                              {m.gastoDestacarTotal > 0 && (
+                              {m.gastosExtraTotal > 0 && (
                                 <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-violet-500/20 text-violet-300 border border-violet-400/30">
-                                  ✨ Destacar: {fmt(m.gastoDestacarTotal)}
+                                  ✨ Extras: {fmt(m.gastosExtraTotal)}
                                 </span>
                               )}
                             </div>
@@ -1021,7 +1073,7 @@ export default function App() {
 
                         <div className="grid grid-cols-3 gap-2 text-center">
                           <div className="p-2.5 rounded-2xl bg-black/25 border border-white/5">
-                            <div className="text-[10px] text-slate-400 uppercase font-bold">Inv + Dest.</div>
+                            <div className="text-[10px] text-slate-400 uppercase font-bold">Inv + Extras</div>
                             <div className="font-black text-sm mt-0.5">{fmt(m.invertidoTotal)}</div>
                           </div>
                           <div className="p-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-400/20">
@@ -1029,7 +1081,7 @@ export default function App() {
                             <div className="font-black text-sm text-cyan-300 mt-0.5">{fmt(m.recolectado)}</div>
                           </div>
                           <div className={`p-2.5 rounded-2xl border ${m.limpioReal >= 0 ? 'bg-emerald-500/10 border-emerald-400/20' : 'bg-amber-500/10 border-amber-400/20'}`}>
-                            <div className="text-[10px] text-slate-300 uppercase font-bold">Beneficio</div>
+                            <div className="text-[10px] text-slate-300 uppercase font-bold">Limpio Puro</div>
                             <div className={`font-black text-sm mt-0.5 ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                               {fmt(m.limpioReal)}
                             </div>
@@ -1039,7 +1091,7 @@ export default function App() {
                         <div>
                           <div className="flex justify-between text-[11px] font-bold mb-1">
                             <span className={m.faltaBreakEven > 0 ? 'text-amber-300' : 'text-emerald-400'}>
-                              {m.faltaBreakEven > 0 ? `Faltan ${fmt(m.faltaBreakEven)} para Break-Even` : `¡+${fmt(m.limpioReal)} sobre Break-Even!`}
+                              {m.faltaBreakEven > 0 ? `Faltan ${fmt(m.faltaBreakEven)} para Break-Even` : `¡+${fmt(m.limpioReal)} limpios a Caja!`}
                             </span>
                             <span>{m.udsVendidas}/{m.udsCompradas} uds</span>
                           </div>
@@ -1057,7 +1109,7 @@ export default function App() {
             </div>
           ) : (
             // ==========================================
-            // INTERIOR DEL LOTE CON GASTOS DE DESTACAR REFLEJADOS Y CONTADOS
+            // INTERIOR DEL LOTE (CON SUS TABLAS Y SU MÓDULO COMPLETO DE GASTOS EXTRA)
             // ==========================================
             (() => {
               const m = calcularMetricasLote(selectedLote);
@@ -1144,23 +1196,6 @@ export default function App() {
                         </button>
                       </div>
 
-                      {/* Botón directo para añadir Gasto al Destacar en este lote */}
-                      <button
-                        onClick={() =>
-                          setDestacarModal({
-                            loteId: selectedLote.id,
-                            loteNombre: selectedLote.nombre,
-                            concepto: `Destacar en ${selectedLote.nombre}`,
-                            importe: '',
-                            pagadoPor: selectedLote.propietario || currentUser,
-                            fecha: new Date().toISOString().slice(0, 10)
-                          })
-                        }
-                        className="px-3.5 py-2 rounded-2xl bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-400/35 text-xs font-black flex items-center gap-1.5"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-violet-300" /> + Destacar ({fmt(m.gastoDestacarTotal)})
-                      </button>
-
                       <select
                         value={selectedLote.propietario || currentUser}
                         onChange={(e) => updateDoc(doc(db, 'lotes', selectedLote.id), { propietario: e.target.value })}
@@ -1192,16 +1227,16 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 2. LAS 2 TABLAS FINANCIERAS DEL LOTE (INCLUYENDO GASTOS DE DESTACAR EN LAS CUENTAS) */}
+                  {/* 2. LAS 2 TABLAS FINANCIERAS DEL LOTE */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                    {/* TABLA 1: INVERSIÓN, DESTACADOS Y BREAK-EVEN */}
+                    {/* TABLA 1: INVERSIÓN, GASTOS EXTRA Y BREAK-EVEN */}
                     <div className={`${glass} rounded-3xl overflow-hidden border ${superado ? 'border-emerald-400/30' : 'border-amber-400/30'}`}>
                       <div className="px-5 py-3.5 bg-white/[0.03] border-b border-white/10 flex items-center justify-between">
                         <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                          1. Tabla de Inversión, Destacados y Break-Even
+                          1. Tabla de Inversión, Gastos Extra y Break-Even
                         </span>
                         <span className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black ${superado ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                          {superado ? '🔥 INVERSIÓN + DESTACAR CUBIERTOS' : '⏳ RECUPERANDO INVERSIÓN'}
+                          {superado ? '🔥 TODO AMORTIZADO' : '⏳ RECUPERANDO INVERSIÓN'}
                         </span>
                       </div>
 
@@ -1215,9 +1250,9 @@ export default function App() {
                         </thead>
                         <tbody className="divide-y divide-white/10">
                           <tr className="hover:bg-white/[0.02]">
-                            <td className="py-3 px-5 font-bold">Coste Lote + Envío</td>
+                            <td className="py-3 px-5 font-bold">Coste Prendas + Envío</td>
                             <td className="py-3 px-3 text-xs text-slate-400">
-                              Prendas: {fmt(m.invPrendas)} · Envío: {fmt(m.envio)}
+                              Prendas: {fmt(m.invPrendas)} · Envío Prov: {fmt(m.envio)}
                             </td>
                             <td className="py-3 px-5 text-right font-bold text-slate-200">
                               {fmt(m.invPrendas + m.envio)}
@@ -1225,37 +1260,21 @@ export default function App() {
                           </tr>
 
                           <tr className="hover:bg-white/[0.02] bg-violet-500/[0.04]">
-                            <td className="py-3 px-5 font-bold text-violet-300 flex items-center gap-1.5">
-                              ✨ Gastos al Destacar
+                            <td className="py-3 px-5 font-bold text-violet-300">
+                              ✨ Gastos Extra del Lote
                             </td>
                             <td className="py-3 px-3 text-xs text-slate-400">
-                              {m.gastosLoteLista.length} destaque(s) en este lote
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDestacarModal({
-                                    loteId: selectedLote.id,
-                                    loteNombre: selectedLote.nombre,
-                                    concepto: `Destacar en ${selectedLote.nombre}`,
-                                    importe: '',
-                                    pagadoPor: selectedLote.propietario || currentUser,
-                                    fecha: new Date().toISOString().slice(0, 10)
-                                  })
-                                }
-                                className="ml-2 text-violet-300 underline font-bold"
-                              >
-                                + Añadir
-                              </button>
+                              {m.gastosLoteLista.length} gasto(s) extra (destacar, móviles, embalaje...)
                             </td>
                             <td className="py-3 px-5 text-right font-black text-violet-300">
-                              {fmt(m.gastoDestacarTotal)}
+                              {fmt(m.gastosExtraTotal)}
                             </td>
                           </tr>
 
                           <tr className="hover:bg-white/[0.02]">
-                            <td className="py-3 px-5 font-black text-white">Total Invertido Real</td>
+                            <td className="py-3 px-5 font-black text-white">Total Invertido en Lote</td>
                             <td className="py-3 px-3 text-xs text-slate-400">
-                              Prendas + Envío + Destacados
+                              Prendas + Envío + Gastos Extra
                             </td>
                             <td className="py-3 px-5 text-right font-black text-base text-white">
                               {fmt(m.invertidoTotal)}
@@ -1265,7 +1284,7 @@ export default function App() {
                           <tr className="hover:bg-white/[0.02]">
                             <td className="py-3 px-5 font-bold">Queda para Break-Even</td>
                             <td className="py-3 px-3 text-xs text-slate-400">
-                              {m.faltaBreakEven > 0 ? 'Para recuperar lote + destacados' : 'Todo amortizado al 100%'}
+                              {m.faltaBreakEven > 0 ? 'Para recuperar lote + extras' : 'Todo cubierto al 100%'}
                             </td>
                             <td className="py-3 px-5 text-right font-black text-base">
                               {m.faltaBreakEven > 0 ? (
@@ -1300,12 +1319,12 @@ export default function App() {
                       </table>
                     </div>
 
-                    {/* TABLA 2: RECOLECCIÓN Y BENEFICIO OBTENIDO (DESCONTANDO DESTACAR) */}
+                    {/* TABLA 2: RECOLECCIÓN Y BENEFICIO LIMPIO QUE PASA A LA CAJA */}
                     <div className={`${glass} rounded-3xl overflow-hidden border border-cyan-400/25 flex flex-col justify-between`}>
                       <div>
                         <div className="px-5 py-3.5 bg-white/[0.03] border-b border-white/10 flex items-center justify-between">
                           <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
-                            2. Tabla de Recolección y Beneficio Obtenido
+                            2. Tabla de Recolección y Beneficio Limpio (Pasa a Caja)
                           </span>
                           <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-black bg-cyan-500/15 text-cyan-300">
                             ROI Neto: {m.roi.toFixed(1)}%
@@ -1332,9 +1351,9 @@ export default function App() {
                             </tr>
 
                             <tr className="hover:bg-white/[0.02]">
-                              <td className="py-3.5 px-5 font-bold">Gastos Restados</td>
+                              <td className="py-3.5 px-5 font-bold">Total Gastos Descontados</td>
                               <td className="py-3.5 px-3 text-xs text-slate-400">
-                                Lote ({fmt(m.invPrendas + m.envio)}) + ✨ Destacar ({fmt(m.gastoDestacarTotal)})
+                                Lote ({fmt(m.invPrendas + m.envio)}) + Extras ({fmt(m.gastosExtraTotal)})
                               </td>
                               <td className="py-3.5 px-5 text-right font-bold text-rose-400">
                                 -{fmt(m.invertidoTotal)}
@@ -1342,9 +1361,9 @@ export default function App() {
                             </tr>
 
                             <tr className="hover:bg-white/[0.02]">
-                              <td className="py-3.5 px-5 font-black">Beneficio Obtenido</td>
+                              <td className="py-3.5 px-5 font-black">Beneficio Limpio a Caja</td>
                               <td className="py-3.5 px-3 text-xs text-slate-400">
-                                {m.limpioReal >= 0 ? 'Beneficio limpio real (c/ destacar)' : 'En fase de amortización'}
+                                {m.limpioReal >= 0 ? '100% limpio libre de todo gasto' : 'En fase de amortización'}
                               </td>
                               <td className={`py-3.5 px-5 text-right font-black text-base ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                                 {m.limpioReal >= 0 ? `+${fmt(m.limpioReal)}` : fmt(m.limpioReal)}
@@ -1365,59 +1384,126 @@ export default function App() {
                           </tbody>
                         </table>
                       </div>
-
-                      {/* Mini listado de destacados del propio lote si existen */}
-                      {m.gastosLoteLista.length > 0 && (
-                        <div className="px-5 py-3 bg-violet-500/[0.05] border-t border-white/10">
-                          <div className="text-[11px] font-black uppercase text-violet-300 mb-1.5">
-                            ✨ Desglose de Destacados de este Lote ({m.gastosLoteLista.length})
-                          </div>
-                          <div className="space-y-1 max-h-24 overflow-y-auto pr-1">
-                            {m.gastosLoteLista.map((gd) => (
-                              <div key={gd.id} className="flex items-center justify-between text-xs bg-black/25 px-3 py-1.5 rounded-xl border border-white/5">
-                                <span className="truncate">
-                                  <strong>{gd.concepto}</strong> · <span className="text-slate-400">{(gd.fecha || '').slice(0, 10)}</span>
-                                </span>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="font-black text-violet-300">-{fmt(gd.importe)}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setDestacarModal({
-                                        id: gd.id,
-                                        loteId: selectedLote.id,
-                                        loteNombre: selectedLote.nombre,
-                                        concepto: gd.concepto,
-                                        importe: String(gd.importe),
-                                        pagadoPor: gd.pagadoPor || currentUser,
-                                        fecha: (gd.fecha || '').slice(0, 10)
-                                      })
-                                    }
-                                    className="text-slate-400 hover:text-cyan-300"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (window.confirm('¿Eliminar este gasto de destacar?')) {
-                                        await deleteDoc(doc(db, 'gastos_generales', gd.id));
-                                      }
-                                    }}
-                                    className="text-slate-400 hover:text-rose-400"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   </div>
 
-                  {/* 3. BARRA HORIZONTAL + AÑADIR ARTÍCULO AL LOTE */}
+                  {/* 3. MÓDULO DE GASTOS EXTRA DE ESTE LOTE (DESTACAR, MÓVILES, BOLSAS, ETC.) */}
+                  <div className={`${glass} rounded-3xl p-5 space-y-4 border border-violet-400/25`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-black uppercase tracking-wider text-violet-300 flex items-center gap-2">
+                          <Sparkles className="w-4 h-4" /> Gastos Extra de este Lote ({fmt(m.gastosExtraTotal)})
+                        </h3>
+                        <p className="text-xs text-slate-400">
+                          Todo lo que apuntes aquí (destacar anuncios, móviles/SIMs, bolsas, precinto...) se resta directamente en este lote para que a La Caja pase limpio
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {CATS_EXTRA_LOTE.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => {
+                              setExCat(c.id);
+                              if (!exConcepto) setExConcepto(c.label.replace(/^[^\s]+\s/, ''));
+                            }}
+                            className={`px-3 py-1 rounded-xl text-[11px] font-bold border transition ${c.badge}`}
+                          >
+                            + {c.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <form onSubmit={guardarGastoExtraLote} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
+                      <input
+                        type="text"
+                        placeholder="Concepto (ej: Destacar Vomero / Compra móvil / Bolsas)"
+                        value={exConcepto}
+                        onChange={(e) => setExConcepto(e.target.value)}
+                        required
+                        className="lg:col-span-4 bg-black/35 border border-white/15 rounded-2xl px-4 py-2.5 text-sm"
+                      />
+                      <select
+                        value={exCat}
+                        onChange={(e) => setExCat(e.target.value)}
+                        className="lg:col-span-3 bg-[#0d1326] border border-white/15 rounded-2xl px-3 py-2.5 text-sm"
+                      >
+                        {CATS_EXTRA_LOTE.map((c) => (
+                          <option key={c.id} value={c.id}>{c.label}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Importe €"
+                        value={exImporte}
+                        onChange={(e) => setExImporte(e.target.value)}
+                        required
+                        className="lg:col-span-2 bg-black/35 border border-white/15 rounded-2xl px-3.5 py-2.5 text-sm font-bold"
+                      />
+                      <input
+                        type="date"
+                        value={exFecha}
+                        onChange={(e) => setExFecha(e.target.value)}
+                        className="lg:col-span-2 bg-black/35 border border-white/15 rounded-2xl px-3 py-2.5 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="lg:col-span-1 py-2.5 px-3 rounded-2xl bg-gradient-to-r from-violet-500 to-cyan-500 text-white font-black text-xs shadow-lg"
+                      >
+                        {editingExtraId ? 'OK' : '+ Añadir'}
+                      </button>
+                    </form>
+
+                    {m.gastosLoteLista.length > 0 && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 max-h-48 overflow-y-auto pr-1">
+                        {m.gastosLoteLista.map((gd) => {
+                          const catObj = CATS_EXTRA_LOTE.find((c) => c.id === gd.categoria) || CATS_EXTRA_LOTE[3];
+                          return (
+                            <div key={gd.id} className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-black/30 border border-white/10 text-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`px-2 py-0.5 rounded-lg font-bold border shrink-0 ${catObj.badge}`}>
+                                  {catObj.label}
+                                </span>
+                                <span className="font-bold truncate">{gd.concepto}</span>
+                                <span className="text-slate-400 shrink-0">· {(gd.fecha || '').slice(0, 10)}</span>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-black text-rose-400">-{fmt(gd.importe)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingExtraId(gd.id);
+                                    setExConcepto(gd.concepto || '');
+                                    setExImporte(String(gd.importe || ''));
+                                    setExCat(gd.categoria || 'destacar');
+                                    setExFecha((gd.fecha || todayISO).slice(0, 10));
+                                  }}
+                                  className="text-slate-400 hover:text-cyan-300"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (window.confirm('¿Eliminar este gasto extra del lote?')) {
+                                      await deleteDoc(doc(db, 'gastos_generales', gd.id));
+                                    }
+                                  }}
+                                  className="text-slate-400 hover:text-rose-400"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4. BARRA HORIZONTAL + AÑADIR ARTÍCULO AL LOTE */}
                   <form onSubmit={crearProducto} className={`${glass} rounded-3xl p-5 space-y-3`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-indigo-300">+ Añadir Artículo al Lote</span>
@@ -1509,7 +1595,7 @@ export default function App() {
                     )}
                   </form>
 
-                  {/* 4. TABLA DE ARTÍCULOS DEL LOTE */}
+                  {/* 5. TABLA DE ARTÍCULOS DEL LOTE */}
                   <div className={`${glass} rounded-3xl p-5 space-y-4 overflow-x-auto`}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1672,7 +1758,7 @@ export default function App() {
                     </table>
                   </div>
 
-                  {/* 5. HISTORIAL DE VENTAS DEL LOTE */}
+                  {/* 6. HISTORIAL DE VENTAS DEL LOTE */}
                   <div className={`${glass} rounded-3xl p-5`}>
                     <h3 className="text-xs font-black uppercase tracking-wider text-indigo-300 mb-3">
                       Historial de Ventas del Lote ({ventasDelLote.length})
@@ -1725,7 +1811,6 @@ export default function App() {
         ) : (
           <VaultPanels
             activeTab={activeTab}
-            setActiveTab={setActiveTab}
             darkMode={darkMode}
             currentUser={currentUser}
             lotes={lotes}
@@ -1750,17 +1835,6 @@ export default function App() {
               })
             }
             onVoidVenta={anularVenta}
-            onSaveGasto={async (g) => {
-              await addDoc(collection(db, 'gastos_generales'), g);
-              await addLog(`Añadió gasto "${g.concepto}" (${fmt(g.importe)})`);
-            }}
-            onUpdateGasto={async (id, g) => {
-              await updateDoc(doc(db, 'gastos_generales', id), g);
-              await addLog(`Editó gasto "${g.concepto}"`);
-            }}
-            onDeleteGasto={async (id) => {
-              if (window.confirm('¿Eliminar este gasto?')) await deleteDoc(doc(db, 'gastos_generales', id));
-            }}
             onSaveCuenta={async (c, id) => {
               if (id) await updateDoc(doc(db, 'cuentas', id), c);
               else await addDoc(collection(db, 'cuentas'), c);
@@ -1786,12 +1860,6 @@ export default function App() {
             onExportCSV={exportarCSV}
             onExportJSON={exportarJSON}
             onImportJSON={importarJSON}
-            presetGastoCat={presetGastoCat}
-            presetLoteId={presetLoteId}
-            clearPresetGastoCat={() => {
-              setPresetGastoCat(null);
-              setPresetLoteId('');
-            }}
           />
         )}
       </main>
@@ -1818,67 +1886,6 @@ export default function App() {
           );
         })}
       </nav>
-
-      {/* MODAL RÁPIDO PARA AÑADIR / EDITAR GASTO DE DESTACAR EN EL LOTE */}
-      {destacarModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-          <form onSubmit={guardarDestacarLote} className={`${glass} w-full max-w-md rounded-3xl p-6 space-y-4 border border-violet-400/30`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-violet-300 flex items-center gap-2">
-                <Sparkles className="w-5 h-5" /> {destacarModal.id ? 'Editar Destacado' : 'Añadir Gasto al Destacar'}
-              </h3>
-              <button type="button" onClick={() => setDestacarModal(null)}><X className="w-5 h-5" /></button>
-            </div>
-
-            <div className="text-xs text-slate-300 bg-violet-500/10 border border-violet-400/25 rounded-2xl p-3">
-              Vinculado a <strong>{destacarModal.loteNombre}</strong>: se descontará automáticamente del beneficio del lote y aparecerá también en el desglose de <strong>La Caja</strong>.
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-400 font-bold">Concepto (ej: Destacar Vomero / Armario)</label>
-              <input
-                type="text"
-                required
-                value={destacarModal.concepto}
-                onChange={(e) => setDestacarModal({ ...destacarModal, concepto: e.target.value })}
-                className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm font-bold"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-slate-400 font-bold">Importe (€)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  autoFocus
-                  placeholder="Ej: 1.95"
-                  value={destacarModal.importe}
-                  onChange={(e) => setDestacarModal({ ...destacarModal, importe: e.target.value })}
-                  className="mt-1 w-full bg-black/40 border border-violet-400/40 rounded-xl px-3 py-2 font-black"
-                />
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 font-bold">Fecha</label>
-                <input
-                  type="date"
-                  value={destacarModal.fecha}
-                  onChange={(e) => setDestacarModal({ ...destacarModal, fecha: e.target.value })}
-                  className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3 rounded-2xl bg-gradient-to-r from-violet-500 to-cyan-500 text-white font-black text-sm shadow-lg"
-            >
-              Guardar y Recalcular Lote
-            </button>
-          </form>
-        </div>
-      )}
 
       {/* MODAL SPOTLIGHT GLOBAL */}
       {spotlightOpen && (
@@ -2281,7 +2288,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL CALCULADORA DE REGATEOS / ROI (CON COSTE DE DESTACAR) */}
+      {/* MODAL CALCULADORA DE REGATEOS / ROI */}
       {calcOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
           <div className={`${glass} w-full max-w-sm rounded-3xl p-6 space-y-4`}>
@@ -2301,7 +2308,7 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-violet-300">✨ Destacar (€)</label>
+                <label className="text-[11px] text-violet-300">✨ Extra (€)</label>
                 <input
                   type="number"
                   step="0.01"
@@ -2327,7 +2334,7 @@ export default function App() {
                 <strong className={calcNetoSim >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{fmt(calcNetoSim)}</strong>
               </div>
               <div className="flex justify-between text-sm">
-                <span>ROI real (incl. destacar):</span>
+                <span>ROI real:</span>
                 <strong className="text-cyan-300">{calcRoiSim.toFixed(1)}%</strong>
               </div>
               <div className="text-[11px] text-slate-400 pt-2 border-t border-white/10">
