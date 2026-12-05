@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import {
-  TrendingUp, Sparkles, Calendar, ChevronLeft, ChevronRight,
+  TrendingUp, Calendar, ChevronLeft, ChevronRight,
   Award, Layers, Plus, Trash2, Edit3, ShieldCheck, Smartphone,
   Copy, Eye, EyeOff, KeyRound, Download, Upload, RefreshCw
 } from 'lucide-react';
@@ -10,13 +10,6 @@ import {
 
 const fmt = (n) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
-
-const CATS_GASTO = [
-  { id: 'destacar', label: '✨ Gastos al Destacar', badge: 'bg-violet-500/15 text-violet-300 border-violet-400/30' },
-  { id: 'moviles', label: '📱 Móviles y SIMs', badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30' },
-  { id: 'embalaje', label: '📦 Embalaje y Envíos', badge: 'bg-amber-500/15 text-amber-300 border-amber-400/30' },
-  { id: 'otros', label: '⚙️ Otros Gastos', badge: 'bg-slate-500/15 text-slate-300 border-slate-400/30' }
-];
 
 const getMonday = (d) => {
   const date = new Date(d);
@@ -42,19 +35,13 @@ export default function VaultPanels({
   onOpenLote,
   onEditVenta,
   onVoidVenta,
-  onSaveGasto,
-  onUpdateGasto,
-  onDeleteGasto,
   onSaveCuenta,
   onDeleteCuenta,
   onChangePassword,
   onCleanOrphanSales,
   onExportCSV,
   onExportJSON,
-  onImportJSON,
-  presetGastoCat,
-  presetLoteId,
-  clearPresetGastoCat
+  onImportJSON
 }) {
   const todayISO = new Date().toISOString().slice(0, 10);
   const [periodMode, setPeriodMode] = useState('mensual');
@@ -65,23 +52,6 @@ export default function VaultPanels({
 
   const [editingMeta, setEditingMeta] = useState(false);
   const [metaInput, setMetaInput] = useState(metaMensual || 1000);
-
-  // Formulario Gastos a Parte (con soporte de Lote vinculado)
-  const [gConcepto, setGConcepto] = useState('');
-  const [gImporte, setGImporte] = useState('');
-  const [gCategoria, setGCategoria] = useState(presetGastoCat || 'destacar');
-  const [gLoteId, setGLoteId] = useState(presetLoteId || '');
-  const [gPagadoPor, setGPagadoPor] = useState(currentUser || 'miguel');
-  const [gFecha, setGFecha] = useState(todayISO);
-  const [editingGasto, setEditingGasto] = useState(null);
-
-  React.useEffect(() => {
-    if (presetGastoCat) {
-      setGCategoria(presetGastoCat);
-      if (presetLoteId) setGLoteId(presetLoteId);
-      clearPresetGastoCat && clearPresetGastoCat();
-    }
-  }, [presetGastoCat, presetLoteId, clearPresetGastoCat]);
 
   // Formulario Multicuentas
   const [showCuentaForm, setShowCuentaForm] = useState(false);
@@ -161,7 +131,7 @@ export default function VaultPanels({
     return m;
   }, [productos]);
 
-  // Destacados históricos y por lote (sin duplicar entre lote.gastoDestacados legacy y gastos_generales)
+  // LA CAJA 100% LIMPIA: Todos los gastos extra provienen de los lotes
   const metrics = useMemo(() => {
     const invPrendasHist = productos.reduce(
       (acc, p) => acc + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0),
@@ -169,11 +139,9 @@ export default function VaultPanels({
     );
     const invEnviosHist = lotes.reduce((acc, l) => acc + (Number(l.gastoEnvioProveedor) || 0), 0);
     const invDestacadosLegacyLote = lotes.reduce((acc, l) => acc + (Number(l.gastoDestacados) || 0), 0);
-    const gastosAparteHist = gastosGenerales.reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
+    const gastosExtraLotesHist = gastosGenerales.reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
 
-    // Gastos generales ya incluye todos los destacados guardados en gastos_generales (tengan loteId o no)
-    const inversionTotalGlobal = invPrendasHist + invEnviosHist + invDestacadosLegacyLote + gastosAparteHist;
-
+    const inversionTotalGlobal = invPrendasHist + invEnviosHist + invDestacadosLegacyLote + gastosExtraLotesHist;
     const facturacionGlobal = ventas.reduce((acc, v) => acc + (Number(v.precioVenta) || 0), 0);
     const beneficioNetoGlobal = facturacionGlobal - inversionTotalGlobal;
     const breakEvenPctGlobal = inversionTotalGlobal > 0 ? (facturacionGlobal / inversionTotalGlobal) * 100 : 0;
@@ -182,7 +150,7 @@ export default function VaultPanels({
       const f = (v.fecha || '').slice(0, 10);
       return f >= periodRange.start && f <= periodRange.end;
     });
-    const gastosPeriodo = gastosGenerales.filter((g) => {
+    const gastosExtraPeriodo = gastosGenerales.filter((g) => {
       const f = (g.fecha || '').slice(0, 10);
       return f >= periodRange.start && f <= periodRange.end;
     });
@@ -193,8 +161,13 @@ export default function VaultPanels({
       const coste = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
       return acc + coste;
     }, 0);
-    const totalGastosPeriodo = gastosPeriodo.reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
-    const beneficioLimpioPeriodo = facturacionPeriodo - costePrendasVendidasPeriodo - totalGastosPeriodo;
+    const totalGastosExtraLotesPeriodo = gastosExtraPeriodo.reduce((acc, g) => acc + (Number(g.importe) || 0), 0);
+
+    // En modo histórico el beneficio limpio coincide exactamente con el balance neto total de todos los lotes
+    const beneficioLimpioPeriodo =
+      periodMode === 'historico'
+        ? beneficioNetoGlobal
+        : facturacionPeriodo - costePrendasVendidasPeriodo - totalGastosExtraLotesPeriodo;
 
     const lotesActivosEnPeriodo = new Set(ventasPeriodo.map((v) => v.loteId).filter(Boolean)).size;
 
@@ -207,8 +180,7 @@ export default function VaultPanels({
         prodsSocio.reduce((a, p) => a + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0), 0) +
         lotesSocio.reduce((a, l) => a + (Number(l.gastoEnvioProveedor) || 0) + (Number(l.gastoDestacados) || 0), 0);
 
-      // Todos los gastos en gastos_generales imputables al socio (si tiene loteId va al dueño del lote; si no, a pagadoPor)
-      const gastosImputadosSocioAll = gastosGenerales
+      const gastosExtraSocioAll = gastosGenerales
         .filter((g) => {
           if (g.loteId && lotesMap[g.loteId]) {
             return (lotesMap[g.loteId].propietario || '').toLowerCase() === socio;
@@ -222,7 +194,7 @@ export default function VaultPanels({
         return l ? (l.propietario || '').toLowerCase() === socio : (v.vendedor || '').toLowerCase() === socio;
       });
       const factAll = ventasSocioAll.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
-      const netoAll = factAll - invPrendasEnvioSocio - gastosImputadosSocioAll;
+      const netoAll = factAll - invPrendasEnvioSocio - gastosExtraSocioAll;
 
       const ventasSocioPer = ventasPeriodo.filter((v) => {
         const l = lotesMap[v.loteId];
@@ -233,7 +205,7 @@ export default function VaultPanels({
         const p = prodMap[v.productoId];
         return a + (v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0));
       }, 0);
-      const gastosPer = gastosPeriodo
+      const gastosPer = gastosExtraPeriodo
         .filter((g) => {
           if (g.loteId && lotesMap[g.loteId]) {
             return (lotesMap[g.loteId].propietario || '').toLowerCase() === socio;
@@ -241,11 +213,11 @@ export default function VaultPanels({
           return (g.pagadoPor || '').toLowerCase() === socio;
         })
         .reduce((a, g) => a + (Number(g.importe) || 0), 0);
-      const netoPer = factPer - costePer - gastosPer;
+      const netoPer = periodMode === 'historico' ? netoAll : factPer - costePer - gastosPer;
 
       return {
         lotesCount: lotesSocio.length,
-        invTotal: invPrendasEnvioSocio + gastosImputadosSocioAll,
+        invTotal: invPrendasEnvioSocio + gastosExtraSocioAll,
         factAll,
         netoAll,
         factPer,
@@ -257,17 +229,6 @@ export default function VaultPanels({
     const miguel = calcSocio('miguel');
     const esteban = calcSocio('esteban');
 
-    const gastosPorCat = {};
-    CATS_GASTO.forEach((c) => { gastosPorCat[c.id] = 0; });
-    const baseGastosLista = periodMode === 'historico' ? gastosGenerales : gastosPeriodo;
-    baseGastosLista.forEach((g) => {
-      const cat = CATS_GASTO.some((c) => c.id === g.categoria) ? g.categoria : 'otros';
-      gastosPorCat[cat] += Number(g.importe) || 0;
-    });
-    if (periodMode === 'historico') {
-      gastosPorCat.destacar += invDestacadosLegacyLote;
-    }
-
     let chartData = [];
     if (periodMode === 'semanal') {
       const dias = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -276,7 +237,7 @@ export default function VaultPanels({
         d.setDate(d.getDate() + i);
         const iso = d.toISOString().slice(0, 10);
         const vDia = ventasPeriodo.filter((v) => (v.fecha || '').slice(0, 10) === iso);
-        const gDia = gastosPeriodo.filter((g) => (g.fecha || '').slice(0, 10) === iso);
+        const gDia = gastosExtraPeriodo.filter((g) => (g.fecha || '').slice(0, 10) === iso);
         const ing = vDia.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
         const gastoD = gDia.reduce((a, g) => a + (Number(g.importe) || 0), 0);
         const ben = vDia.reduce((a, v) => {
@@ -284,7 +245,7 @@ export default function VaultPanels({
           const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
           return a + ((Number(v.precioVenta) || 0) - c);
         }, 0) - gastoD;
-        chartData.push({ name: `${dias[i]} ${d.getDate()}`, Ingresos: Number(ing.toFixed(2)), Beneficio: Number(ben.toFixed(2)) });
+        chartData.push({ name: `${dias[i]} ${d.getDate()}`, Ingresos: Number(ing.toFixed(2)), BeneficioLimpio: Number(ben.toFixed(2)) });
       }
     } else if (periodMode === 'mensual') {
       const [y, m] = selectedMonth.split('-').map(Number);
@@ -292,7 +253,7 @@ export default function VaultPanels({
       for (let day = 1; day <= totalDays; day++) {
         const iso = `${selectedMonth}-${String(day).padStart(2, '0')}`;
         const vDia = ventasPeriodo.filter((v) => (v.fecha || '').slice(0, 10) === iso);
-        const gDia = gastosPeriodo.filter((g) => (g.fecha || '').slice(0, 10) === iso);
+        const gDia = gastosExtraPeriodo.filter((g) => (g.fecha || '').slice(0, 10) === iso);
         const ing = vDia.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
         const gastoD = gDia.reduce((a, g) => a + (Number(g.importe) || 0), 0);
         const ben = vDia.reduce((a, v) => {
@@ -300,14 +261,14 @@ export default function VaultPanels({
           const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
           return a + ((Number(v.precioVenta) || 0) - c);
         }, 0) - gastoD;
-        chartData.push({ name: String(day).padStart(2, '0'), Ingresos: Number(ing.toFixed(2)), Beneficio: Number(ben.toFixed(2)) });
+        chartData.push({ name: String(day).padStart(2, '0'), Ingresos: Number(ing.toFixed(2)), BeneficioLimpio: Number(ben.toFixed(2)) });
       }
     } else if (periodMode === 'anual') {
       const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
       meses.forEach((nom, idx) => {
         const pref = `${selectedYear}-${String(idx + 1).padStart(2, '0')}`;
         const vMes = ventasPeriodo.filter((v) => (v.fecha || '').startsWith(pref));
-        const gMes = gastosPeriodo.filter((g) => (g.fecha || '').startsWith(pref));
+        const gMes = gastosExtraPeriodo.filter((g) => (g.fecha || '').startsWith(pref));
         const ing = vMes.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
         const gastoM = gMes.reduce((a, g) => a + (Number(g.importe) || 0), 0);
         const ben = vMes.reduce((a, v) => {
@@ -315,29 +276,29 @@ export default function VaultPanels({
           const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
           return a + ((Number(v.precioVenta) || 0) - c);
         }, 0) - gastoM;
-        chartData.push({ name: nom, Ingresos: Number(ing.toFixed(2)), Beneficio: Number(ben.toFixed(2)) });
+        chartData.push({ name: nom, Ingresos: Number(ing.toFixed(2)), BeneficioLimpio: Number(ben.toFixed(2)) });
       });
     } else {
       const grouped = {};
       ventas.forEach((v) => {
         const ym = (v.fecha || todayISO).slice(0, 7);
-        if (!grouped[ym]) grouped[ym] = { Ingresos: 0, Beneficio: 0 };
+        if (!grouped[ym]) grouped[ym] = { Ingresos: 0, BeneficioLimpio: 0 };
         const p = prodMap[v.productoId];
         const c = v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0);
         grouped[ym].Ingresos += Number(v.precioVenta) || 0;
-        grouped[ym].Beneficio += (Number(v.precioVenta) || 0) - c;
+        grouped[ym].BeneficioLimpio += (Number(v.precioVenta) || 0) - c;
       });
       gastosGenerales.forEach((g) => {
         const ym = (g.fecha || todayISO).slice(0, 7);
-        if (!grouped[ym]) grouped[ym] = { Ingresos: 0, Beneficio: 0 };
-        grouped[ym].Beneficio -= Number(g.importe) || 0;
+        if (!grouped[ym]) grouped[ym] = { Ingresos: 0, BeneficioLimpio: 0 };
+        grouped[ym].BeneficioLimpio -= Number(g.importe) || 0;
       });
       chartData = Object.keys(grouped)
         .sort()
         .map((ym) => ({
           name: ym,
           Ingresos: Number(grouped[ym].Ingresos.toFixed(2)),
-          Beneficio: Number(grouped[ym].Beneficio.toFixed(2))
+          BeneficioLimpio: Number(grouped[ym].BeneficioLimpio.toFixed(2))
         }));
     }
 
@@ -368,20 +329,19 @@ export default function VaultPanels({
 
     return {
       inversionTotalGlobal,
+      gastosExtraLotesHist: gastosExtraLotesHist + invDestacadosLegacyLote,
       facturacionGlobal,
       beneficioNetoGlobal,
       breakEvenPctGlobal,
       ventasPeriodo,
-      gastosPeriodoFiltered: gastosPeriodo,
-      gastosPeriodo: baseGastosLista,
+      gastosExtraPeriodo,
       facturacionPeriodo,
       costePrendasVendidasPeriodo,
-      totalGastosPeriodo,
+      totalGastosExtraLotesPeriodo,
       beneficioLimpioPeriodo,
       lotesActivosEnPeriodo,
       miguel,
       esteban,
-      gastosPorCat,
       chartData,
       topArticulos,
       benMesActual
@@ -391,40 +351,6 @@ export default function VaultPanels({
   const cardGlass = darkMode
     ? 'bg-[#0e1324]/80 border border-white/10 backdrop-blur-2xl shadow-xl'
     : 'bg-white/90 border border-slate-200/80 backdrop-blur-2xl shadow-lg';
-
-  const handleSubmitGasto = (e) => {
-    e.preventDefault();
-    if (!gConcepto.trim() || !gImporte) return;
-    const loteAsociado = gLoteId ? lotesMap[gLoteId] : null;
-    const payload = {
-      concepto: gConcepto.trim(),
-      importe: Number(gImporte),
-      categoria: gCategoria,
-      loteId: gLoteId || '',
-      loteNombre: loteAsociado?.nombre || '',
-      pagadoPor: gPagadoPor,
-      fecha: gFecha || todayISO
-    };
-    if (editingGasto) {
-      onUpdateGasto(editingGasto.id, payload);
-      setEditingGasto(null);
-    } else {
-      onSaveGasto(payload);
-    }
-    setGConcepto('');
-    setGImporte('');
-    setGLoteId('');
-  };
-
-  const startEditGasto = (g) => {
-    setEditingGasto(g);
-    setGConcepto(g.concepto || '');
-    setGImporte(g.importe || '');
-    setGCategoria(g.categoria || 'destacar');
-    setGLoteId(g.loteId || '');
-    setGPagadoPor(g.pagadoPor || currentUser);
-    setGFecha((g.fecha || todayISO).slice(0, 10));
-  };
 
   const handleSubmitCuenta = (e) => {
     e.preventDefault();
@@ -454,19 +380,19 @@ export default function VaultPanels({
 
     return (
       <div className="space-y-6 animate-fadeIn">
-        {/* 1. PATRIMONIO ACUMULADO GLOBAL */}
+        {/* 1. PATRIMONIO ACUMULADO GLOBAL (YA DEPURADO DESDE LOS LOTES) */}
         <div className={`${cardGlass} rounded-3xl p-6 relative overflow-hidden`}>
-          <div className="absolute -top-24 -right-24 w-72 h-72 bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-24 -right-24 w-72 h-72 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
             <div>
-              <span className="text-xs font-bold uppercase tracking-widest text-cyan-400">
-                Acumulado Histórico Total · Todos los Lotes + Destacados + Gastos a Parte
+              <span className="text-xs font-bold uppercase tracking-widest text-emerald-400">
+                Caja 100% Neta · Todos los Gastos Extra ya descontados en cada Lote
               </span>
-              <h2 className="text-2xl font-black mt-1">Patrimonio Global del Negocio</h2>
+              <h2 className="text-2xl font-black mt-1">Patrimonio Limpio Global</h2>
             </div>
             <div className="grid grid-cols-3 gap-3 sm:gap-5">
               <div className="px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10">
-                <div className="text-[11px] uppercase text-slate-400 font-semibold">Total Invertido</div>
+                <div className="text-[11px] uppercase text-slate-400 font-semibold">Invertido Total Lotes</div>
                 <div className="text-lg sm:text-xl font-black">{fmt(metrics.inversionTotalGlobal)}</div>
               </div>
               <div className="px-4 py-2.5 rounded-2xl bg-cyan-500/10 border border-cyan-400/30">
@@ -474,7 +400,7 @@ export default function VaultPanels({
                 <div className="text-lg sm:text-xl font-black text-cyan-400">{fmt(metrics.facturacionGlobal)}</div>
               </div>
               <div className={`px-4 py-2.5 rounded-2xl border ${metrics.beneficioNetoGlobal >= 0 ? 'bg-emerald-500/10 border-emerald-400/30' : 'bg-amber-500/10 border-amber-400/30'}`}>
-                <div className="text-[11px] uppercase font-semibold text-slate-300">Limpio Histórico</div>
+                <div className="text-[11px] uppercase font-semibold text-emerald-300">Beneficio Limpio Puro</div>
                 <div className={`text-lg sm:text-xl font-black ${metrics.beneficioNetoGlobal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                   {fmt(metrics.beneficioNetoGlobal)}
                 </div>
@@ -486,9 +412,9 @@ export default function VaultPanels({
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-sm">
               <span className="font-bold flex items-center gap-2">
                 {faltaBreakEvenGlobal > 0 ? (
-                  <span className="text-amber-400">⏳ Faltan {fmt(faltaBreakEvenGlobal)} para cubrir el Break-Even Global</span>
+                  <span className="text-amber-400">⏳ Faltan {fmt(faltaBreakEvenGlobal)} para cubrir el Break-Even Global de los Lotes</span>
                 ) : (
-                  <span className="text-emerald-400">🔥 ¡Break-Even Global Superado! +{fmt(superavitGlobal)} limpios por encima de toda la inversión</span>
+                  <span className="text-emerald-400">🔥 ¡Break-Even Global Superado! +{fmt(superavitGlobal)} limpios libres de todo gasto</span>
                 )}
               </span>
               <span className="font-black text-cyan-300">{metrics.breakEvenPctGlobal.toFixed(1)}% amortizado</span>
@@ -573,28 +499,32 @@ export default function VaultPanels({
           </div>
 
           <div className={`${cardGlass} rounded-3xl p-5 border-t-2 border-t-amber-400`}>
-            <div className="text-xs font-bold uppercase text-amber-400">Coste Prendas + Destacar / Gastos</div>
+            <div className="text-xs font-bold uppercase text-amber-400">Costes Absorbidos en Lotes</div>
             <div className="text-3xl font-black mt-2 text-amber-300">
-              {fmt(metrics.costePrendasVendidasPeriodo + metrics.totalGastosPeriodo)}
+              {periodMode === 'historico'
+                ? fmt(metrics.inversionTotalGlobal)
+                : fmt(metrics.costePrendasVendidasPeriodo + metrics.totalGastosExtraLotesPeriodo)}
             </div>
             <div className="text-xs text-slate-400 mt-2">
-              Prendas: {fmt(metrics.costePrendasVendidasPeriodo)} · Destacar/Gastos: {fmt(metrics.totalGastosPeriodo)}
+              {periodMode === 'historico'
+                ? `Incluye ${fmt(metrics.gastosExtraLotesHist)} de gastos extra en lotes`
+                : `Prendas: ${fmt(metrics.costePrendasVendidasPeriodo)} · Extras lotes: ${fmt(metrics.totalGastosExtraLotesPeriodo)}`}
             </div>
           </div>
 
           <div className={`${cardGlass} rounded-3xl p-5 border-t-2 ${metrics.beneficioLimpioPeriodo >= 0 ? 'border-t-emerald-400' : 'border-t-rose-400'}`}>
-            <div className="text-xs font-bold uppercase text-emerald-400">Beneficio Limpio ({periodRange.label})</div>
+            <div className="text-xs font-bold uppercase text-emerald-400">Beneficio Limpio Puro ({periodRange.label})</div>
             <div className={`text-3xl font-black mt-2 ${metrics.beneficioLimpioPeriodo >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
               {fmt(metrics.beneficioLimpioPeriodo)}
             </div>
             <div className="text-xs text-slate-400 mt-2">
-              Descontando coste de prenda, destacados y gastos del periodo
+              100% limpio en caja (gastos extra ya descontados en lotes)
             </div>
           </div>
 
           <div className={`${cardGlass} rounded-3xl p-5 border-t-2 border-t-violet-400`}>
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase text-violet-300">🎯 Meta Beneficio Este Mes</span>
+              <span className="text-xs font-bold uppercase text-violet-300">🎯 Meta Limpia Este Mes</span>
               <button
                 onClick={() => {
                   if (editingMeta) {
@@ -641,7 +571,7 @@ export default function VaultPanels({
                   M
                 </div>
                 <div>
-                  <h3 className="font-black text-lg">Rendimiento de Miguel</h3>
+                  <h3 className="font-black text-lg">Lotes de Miguel</h3>
                   <span className="text-xs text-slate-400">{metrics.miguel.lotesCount} lotes propios gestionados</span>
                 </div>
               </div>
@@ -655,15 +585,15 @@ export default function VaultPanels({
                 <div className="text-xl font-black text-cyan-300 mt-0.5">{fmt(metrics.miguel.factPer)}</div>
               </div>
               <div className="p-3.5 rounded-2xl bg-black/25 border border-white/10">
-                <div className="text-[11px] text-slate-400 uppercase font-bold">Limpio ({periodMode})</div>
+                <div className="text-[11px] text-slate-400 uppercase font-bold">Limpio Puro ({periodMode})</div>
                 <div className={`text-xl font-black mt-0.5 ${metrics.miguel.netoPer >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                   {fmt(metrics.miguel.netoPer)}
                 </div>
               </div>
             </div>
             <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-white/10">
-              <span>Histórico Miguel (incl. destacar): Inv. {fmt(metrics.miguel.invTotal)}</span>
-              <span className="font-bold text-white">Neto Total: {fmt(metrics.miguel.netoAll)}</span>
+              <span>Inversión Lotes + Extras: {fmt(metrics.miguel.invTotal)}</span>
+              <span className="font-bold text-white">Limpio Histórico: {fmt(metrics.miguel.netoAll)}</span>
             </div>
           </div>
 
@@ -674,7 +604,7 @@ export default function VaultPanels({
                   E
                 </div>
                 <div>
-                  <h3 className="font-black text-lg">Rendimiento de Esteban</h3>
+                  <h3 className="font-black text-lg">Lotes de Esteban</h3>
                   <span className="text-xs text-slate-400">{metrics.esteban.lotesCount} lotes propios gestionados</span>
                 </div>
               </div>
@@ -688,15 +618,15 @@ export default function VaultPanels({
                 <div className="text-xl font-black text-emerald-300 mt-0.5">{fmt(metrics.esteban.factPer)}</div>
               </div>
               <div className="p-3.5 rounded-2xl bg-black/25 border border-white/10">
-                <div className="text-[11px] text-slate-400 uppercase font-bold">Limpio ({periodMode})</div>
+                <div className="text-[11px] text-slate-400 uppercase font-bold">Limpio Puro ({periodMode})</div>
                 <div className={`text-xl font-black mt-0.5 ${metrics.esteban.netoPer >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                   {fmt(metrics.esteban.netoPer)}
                 </div>
               </div>
             </div>
             <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-white/10">
-              <span>Histórico Esteban (incl. destacar): Inv. {fmt(metrics.esteban.invTotal)}</span>
-              <span className="font-bold text-white">Neto Total: {fmt(metrics.esteban.netoAll)}</span>
+              <span>Inversión Lotes + Extras: {fmt(metrics.esteban.invTotal)}</span>
+              <span className="font-bold text-white">Limpio Histórico: {fmt(metrics.esteban.netoAll)}</span>
             </div>
           </div>
 
@@ -723,9 +653,9 @@ export default function VaultPanels({
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="font-black text-lg flex items-center gap-2">
-                  <TrendingUp className="w-5 h-5 text-cyan-400" /> Evolución · {periodRange.label}
+                  <TrendingUp className="w-5 h-5 text-cyan-400" /> Evolución Limpia · {periodRange.label}
                 </h3>
-                <p className="text-xs text-slate-400">Ingresos brutos vs. Beneficio limpio real (descontando gastos/destacados)</p>
+                <p className="text-xs text-slate-400">Ingresos brutos vs. Beneficio limpio real pasado desde los lotes</p>
               </div>
             </div>
             <div className="h-64 w-full">
@@ -753,7 +683,7 @@ export default function VaultPanels({
                     }}
                   />
                   <Area type="monotone" dataKey="Ingresos" stroke="#22d3ee" strokeWidth={2.5} fill="url(#colIng)" />
-                  <Area type="monotone" dataKey="Beneficio" stroke="#10b981" strokeWidth={2.5} fill="url(#colBen)" />
+                  <Area type="monotone" dataKey="BeneficioLimpio" name="Beneficio Limpio" stroke="#10b981" strokeWidth={2.5} fill="url(#colBen)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -786,150 +716,17 @@ export default function VaultPanels({
           </div>
         </div>
 
-        {/* 6. DESGLOSE DE GASTOS A PARTE Y DESTACADOS (CON VÍNCULO A LOTES) */}
-        <div className={`${cardGlass} rounded-3xl p-6`}>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-            <div>
-              <h3 className="font-black text-xl flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-violet-400" /> Desglose de Gastos a Parte y Destacados
-              </h3>
-              <p className="text-xs text-slate-400">
-                Si vinculas un gasto al destacar a un lote, se sumará también automáticamente a la inversión y cuentas de ese lote
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {CATS_GASTO.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    setGCategoria(c.id);
-                    if (!gConcepto) setGConcepto(c.label.replace(/^[^\s]+\s/, ''));
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${c.badge}`}
-                >
-                  + {c.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-            {CATS_GASTO.map((c) => (
-              <div key={c.id} className="p-4 rounded-2xl bg-black/25 border border-white/10">
-                <div className="text-xs font-bold text-slate-300">{c.label}</div>
-                <div className="text-2xl font-black mt-1">{fmt(metrics.gastosPorCat[c.id] || 0)}</div>
-              </div>
-            ))}
-          </div>
-
-          <form onSubmit={handleSubmitGasto} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 mb-5 p-4 rounded-2xl bg-black/20 border border-white/10">
-            <input
-              type="text"
-              placeholder="Concepto (ej: Destacar Vomero / Móvil)"
-              value={gConcepto}
-              onChange={(e) => setGConcepto(e.target.value)}
-              className="lg:col-span-2 bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm"
-              required
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Importe (€)"
-              value={gImporte}
-              onChange={(e) => setGImporte(e.target.value)}
-              className="bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm"
-              required
-            />
-            <select
-              value={gCategoria}
-              onChange={(e) => setGCategoria(e.target.value)}
-              className="bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2 text-sm"
-            >
-              {CATS_GASTO.map((c) => (
-                <option key={c.id} value={c.id}>{c.label}</option>
-              ))}
-            </select>
-            <select
-              value={gLoteId}
-              onChange={(e) => setGLoteId(e.target.value)}
-              className="bg-[#0d1326] border border-violet-400/30 rounded-xl px-3 py-2 text-sm text-violet-200"
-              title="Vincular opcionalmente a un lote para reflejarlo en sus cuentas"
-            >
-              <option value="">Sin lote (General)</option>
-              {lotes.map((l) => (
-                <option key={l.id} value={l.id}>Lote: {l.nombre}</option>
-              ))}
-            </select>
-            <select
-              value={gPagadoPor}
-              onChange={(e) => setGPagadoPor(e.target.value)}
-              className="bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2 text-sm"
-            >
-              <option value="miguel">Pagado por Miguel</option>
-              <option value="esteban">Pagado por Esteban</option>
-            </select>
-            <div className="flex gap-2">
-              <input
-                type="date"
-                value={gFecha}
-                onChange={(e) => setGFecha(e.target.value)}
-                className="w-full bg-black/40 border border-white/15 rounded-xl px-2.5 py-2 text-xs"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-500 to-cyan-500 text-white font-bold text-sm shrink-0"
-              >
-                {editingGasto ? 'Guardar' : 'Añadir'}
-              </button>
-            </div>
-          </form>
-
-          {metrics.gastosPeriodo.length > 0 && (
-            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {metrics.gastosPeriodo.map((g) => {
-                const catObj = CATS_GASTO.find((c) => c.id === g.categoria) || CATS_GASTO[3];
-                const nombreLote = g.loteId ? (lotesMap[g.loteId]?.nombre || g.loteNombre || 'Lote') : null;
-                return (
-                  <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-black/25 border border-white/10 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${catObj.badge}`}>
-                        {catObj.label}
-                      </span>
-                      {nombreLote && (
-                        <button
-                          type="button"
-                          onClick={() => g.loteId && onOpenLote(g.loteId)}
-                          className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/30"
-                        >
-                          📦 {nombreLote}
-                        </button>
-                      )}
-                      <span className="font-bold">{g.concepto}</span>
-                      <span className="text-xs text-slate-400">· {g.pagadoPor} · {(g.fecha || '').slice(0, 10)}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-black text-rose-400">-{fmt(g.importe)}</span>
-                      <button onClick={() => startEditGasto(g)} className="text-slate-400 hover:text-cyan-300">
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button onClick={() => onDeleteGasto(g.id)} className="text-slate-400 hover:text-rose-400">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* 7. TABLA RESUMEN DE TODOS LOS LOTES (CONTANDO DESTACADOS DEL LOTE) */}
+        {/* 6. TABLA DE BENEFICIO LIMPIO APORTADO POR CADA LOTE A LA CAJA */}
         <div className={`${cardGlass} rounded-3xl p-6`}>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <h3 className="font-black text-lg flex items-center gap-2">
-              <Layers className="w-5 h-5 text-cyan-400" /> Aportación por Lotes (incluyendo Gastos de Destacar)
-            </h3>
+            <div>
+              <h3 className="font-black text-lg flex items-center gap-2">
+                <Layers className="w-5 h-5 text-emerald-400" /> Beneficio Limpio Aportado por Lotes a La Caja
+              </h3>
+              <p className="text-xs text-slate-400">
+                Haz clic en cualquier lote para añadir o revisar sus gastos extra internos (destacar, móviles, bolsas, envíos...)
+              </p>
+            </div>
             <div className="flex bg-black/30 p-1 rounded-xl border border-white/10 text-xs font-bold">
               <button
                 onClick={() => setLoteTableMode('periodo')}
@@ -952,30 +749,30 @@ export default function VaultPanels({
                 <tr>
                   <th className="py-3 px-3">Lote</th>
                   <th className="py-3 px-3">Socio</th>
-                  <th className="py-3 px-3">✨ Destacados</th>
-                  <th className="py-3 px-3">Inversión Total (c/ Destacar)</th>
+                  <th className="py-3 px-3">Gastos Extra Lote</th>
+                  <th className="py-3 px-3">Inversión Total Lote</th>
                   <th className="py-3 px-3">{loteTableMode === 'periodo' ? 'Facturado Periodo' : 'Recolectado Total'}</th>
-                  <th className="py-3 px-3">{loteTableMode === 'periodo' ? 'Limpio Periodo' : 'Balance Neto Lote'}</th>
+                  <th className="py-3 px-3">{loteTableMode === 'periodo' ? 'Limpio a Caja (Periodo)' : 'Limpio a Caja (Total)'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
                 {lotes.map((l) => {
                   const prodsL = productos.filter((p) => p.loteId === l.id);
                   const gastosLoteAll = gastosGenerales.filter((g) => g.loteId === l.id);
-                  const destacadosHistLote =
+                  const extrasHistLote =
                     (Number(l.gastoDestacados) || 0) +
                     gastosLoteAll.reduce((a, g) => a + (Number(g.importe) || 0), 0);
 
                   const invL =
                     prodsL.reduce((a, p) => a + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0), 0) +
                     (Number(l.gastoEnvioProveedor) || 0) +
-                    destacadosHistLote;
+                    extrasHistLote;
 
                   const ventasFuente = loteTableMode === 'periodo'
                     ? metrics.ventasPeriodo.filter((v) => v.loteId === l.id)
                     : ventas.filter((v) => v.loteId === l.id);
 
-                  const gastosLotePeriodo = metrics.gastosPeriodoFiltered
+                  const extrasLotePeriodo = metrics.gastosExtraPeriodo
                     .filter((g) => g.loteId === l.id)
                     .reduce((a, g) => a + (Number(g.importe) || 0), 0);
 
@@ -986,10 +783,10 @@ export default function VaultPanels({
                   }, 0);
 
                   const netoMostrar = loteTableMode === 'periodo'
-                    ? factL - costeVendL - gastosLotePeriodo
+                    ? (periodMode === 'historico' ? factL - invL : factL - costeVendL - extrasLotePeriodo)
                     : factL - invL;
 
-                  const destMostrar = loteTableMode === 'periodo' ? gastosLotePeriodo : destacadosHistLote;
+                  const extraMostrar = loteTableMode === 'periodo' && periodMode !== 'historico' ? extrasLotePeriodo : extrasHistLote;
 
                   return (
                     <tr
@@ -999,7 +796,7 @@ export default function VaultPanels({
                     >
                       <td className="py-3 px-3 font-bold text-cyan-300">{l.nombre}</td>
                       <td className="py-3 px-3 capitalize">{l.propietario || 'Sin asignar'}</td>
-                      <td className="py-3 px-3 font-bold text-violet-300">{fmt(destMostrar)}</td>
+                      <td className="py-3 px-3 font-bold text-violet-300">{fmt(extraMostrar)}</td>
                       <td className="py-3 px-3 font-semibold">{fmt(invL)}</td>
                       <td className="py-3 px-3 font-bold text-cyan-300">{fmt(factL)} ({ventasFuente.length} uds)</td>
                       <td className={`py-3 px-3 font-black ${netoMostrar >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
@@ -1013,7 +810,7 @@ export default function VaultPanels({
           </div>
         </div>
 
-        {/* 8. REGISTRO GLOBAL DE VENTAS */}
+        {/* 7. REGISTRO GLOBAL DE VENTAS */}
         <div className={`${cardGlass} rounded-3xl p-6`}>
           <h3 className="font-black text-lg mb-4">
             Registro Global de Ventas ({metrics.ventasPeriodo.length} en {periodRange.label})
