@@ -10,14 +10,14 @@ import {
   Archive, Sparkles, Upload, X, TrendingUp, Calendar,
   ChevronLeft, ChevronRight, Award, Layers, ShieldCheck, Eye, EyeOff,
   KeyRound, Download, RefreshCw, LayoutDashboard, CreditCard, Clock,
-  CheckCircle2, AlertTriangle, Activity
+  CheckCircle2, AlertTriangle, Activity, Menu
 } from 'lucide-react';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid
 } from 'recharts';
 
 // ============================================================================
-// MOTOR CSS DE ANIMACIONES GPU A 60FPS, TRANSICIONES Y SKELETONS
+// MOTOR CSS DE ANIMACIONES GPU A 60FPS, MOBILE BOTTOM-SHEETS Y ANTI-ZOOM
 // ============================================================================
 const MotionStyles = () => (
   <style>{`
@@ -33,13 +33,21 @@ const MotionStyles = () => (
       0% { opacity: 0; transform: scale(0.92) translateY(14px); filter: blur(4px); }
       100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
     }
+    @keyframes sheetSlideUp {
+      0% { opacity: 0; transform: translateY(100%); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes drawerSlideRight {
+      0% { opacity: 0; transform: translateX(-100%); }
+      100% { opacity: 1; transform: translateX(0); }
+    }
     @keyframes backdropFade {
       0% { opacity: 0; }
       100% { opacity: 1; }
     }
     @keyframes toastSlide {
-      0% { opacity: 0; transform: translateX(36px) scale(0.94); }
-      100% { opacity: 1; transform: translateX(0) scale(1); }
+      0% { opacity: 0; transform: translateY(-20px) scale(0.94); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
     }
     @keyframes shimmerSweep {
       0% { transform: translateX(-120%); }
@@ -53,26 +61,30 @@ const MotionStyles = () => (
       0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
       50% { transform: translate3d(18px, -16px, 0) scale(1.06); }
     }
-    @keyframes spinSlow {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
     .animate-view {
-      animation: viewEnter 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+      animation: viewEnter 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
       will-change: transform, opacity, filter;
     }
     .animate-cascade {
-      animation: cardCascade 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+      animation: cardCascade 0.46s cubic-bezier(0.16, 1, 0.3, 1) both;
       will-change: transform, opacity;
     }
-    .animate-modal {
-      animation: modalSpring 0.34s cubic-bezier(0.34, 1.45, 0.64, 1) both;
+    .animate-modal-responsive {
+      animation: sheetSlideUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (min-width: 640px) {
+      .animate-modal-responsive {
+        animation: modalSpring 0.34s cubic-bezier(0.34, 1.45, 0.64, 1) both;
+      }
+    }
+    .animate-drawer {
+      animation: drawerSlideRight 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     .animate-backdrop {
       animation: backdropFade 0.22s ease-out both;
     }
     .animate-toast {
-      animation: toastSlide 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation: toastSlide 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     .animate-aurora {
       animation: floatAurora 11s ease-in-out infinite;
@@ -95,14 +107,26 @@ const MotionStyles = () => (
     .dash-card {
       transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.24s ease, box-shadow 0.24s ease;
     }
-    .dash-card:hover {
-      transform: translateY(-2px);
+    @media (min-width: 768px) {
+      .dash-card:hover {
+        transform: translateY(-2px);
+      }
     }
     .btn-tactile {
-      transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.16s ease, background-color 0.2s ease;
+      transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.15s ease, background-color 0.2s ease;
+      -webkit-tap-highlight-color: transparent;
     }
     .btn-tactile:active:not(:disabled) {
-      transform: scale(0.96);
+      transform: scale(0.95);
+    }
+    /* Evita el auto-zoom molesto de Safari iOS y Chrome Android al tocar inputs */
+    @media (max-width: 767px) {
+      input, select, textarea {
+        font-size: 16px !important;
+      }
+    }
+    .safe-bottom {
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
     }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -112,7 +136,7 @@ const MotionStyles = () => (
 );
 
 // ============================================================================
-// CONTADOR NUMÉRICO ANIMADO A 60FPS (INTERPOLACIÓN SUAVE DE MONEDA)
+// CONTADOR NUMÉRICO ANIMADO A 60FPS
 // ============================================================================
 const fmt = (n) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
@@ -137,7 +161,7 @@ const AnimatedCurrency = React.memo(({ value, prefix = '', className = '' }) => 
     const tick = (now) => {
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - progress, 4); // easeOutQuart
+      const eased = 1 - Math.pow(1 - progress, 4);
       const current = startVal + diff * eased;
       setDisplay(current);
       if (progress < 1) {
@@ -176,14 +200,14 @@ const BootLoader = ({ syncStatus, currentUser }) => {
   const pct = Math.round((doneCount / steps.length) * 100);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#050811] text-white flex flex-col items-center justify-center p-6 overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[#050811] text-white flex flex-col items-center justify-center p-4 sm:p-6 overflow-hidden">
       <div className="absolute -top-36 -left-24 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl animate-aurora" />
       <div className="absolute -bottom-36 -right-24 w-96 h-96 bg-cyan-500/20 rounded-full blur-3xl animate-aurora" />
 
-      <div className="w-full max-w-md bg-[#0c1222]/90 border border-slate-800/90 backdrop-blur-2xl rounded-3xl p-8 shadow-2xl relative z-10 space-y-6 animate-modal">
+      <div className="w-full max-w-md bg-[#0c1222]/90 border border-slate-800/90 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 shadow-2xl relative z-10 space-y-5 animate-view">
         <div className="flex items-center gap-4">
-          <div className="relative">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-600 via-cyan-500 to-emerald-400 flex items-center justify-center font-black text-2xl text-white shadow-lg shadow-cyan-500/20">
+          <div className="relative shrink-0">
+            <div className="w-13 h-13 sm:w-14 sm:h-14 p-3.5 rounded-2xl bg-gradient-to-br from-indigo-600 via-cyan-500 to-emerald-400 flex items-center justify-center font-black text-2xl text-white shadow-lg shadow-cyan-500/20">
               V
             </div>
             <div className="absolute -inset-1.5 rounded-2xl border border-cyan-400/40 animate-ping opacity-30" />
@@ -194,16 +218,15 @@ const BootLoader = ({ syncStatus, currentUser }) => {
             </div>
             <h1 className="text-xl font-black tracking-tight mt-0.5">VINTED CONTROL</h1>
             <p className="text-xs text-slate-400 capitalize">
-              Preparando espacio de trabajo{currentUser ? ` de ${currentUser}` : ''}...
+              Sincronizando datos{currentUser ? ` de ${currentUser}` : ''}...
             </p>
           </div>
         </div>
 
-        {/* Barra de Progreso Shimmer */}
         <div className="space-y-2">
           <div className="flex justify-between text-xs font-black">
             <span className="text-slate-300 flex items-center gap-1.5">
-              <RefreshCw className="w-3.5 h-3.5 text-cyan-400 animate-spin" /> Sincronizando base de datos en vivo
+              <RefreshCw className="w-3.5 h-3.5 text-cyan-400 animate-spin" /> Conectando módulos en vivo
             </span>
             <span className="text-cyan-400">{pct}%</span>
           </div>
@@ -215,7 +238,6 @@ const BootLoader = ({ syncStatus, currentUser }) => {
           </div>
         </div>
 
-        {/* Lista de Módulos Sincronizados */}
         <div className="grid grid-cols-1 gap-1.5 pt-1">
           {steps.map((st) => {
             const ready = syncStatus[st.key];
@@ -228,13 +250,13 @@ const BootLoader = ({ syncStatus, currentUser }) => {
                     : 'bg-black/25 border-white/5 text-slate-500'
                 }`}
               >
-                <span className="font-semibold">{st.label}</span>
+                <span className="font-semibold truncate pr-2">{st.label}</span>
                 {ready ? (
-                  <span className="text-[10px] font-black uppercase flex items-center gap-1 text-emerald-400">
+                  <span className="text-[10px] font-black uppercase flex items-center gap-1 text-emerald-400 shrink-0">
                     <CheckCircle2 className="w-3.5 h-3.5" /> Listo
                   </span>
                 ) : (
-                  <span className="w-16 h-2 rounded-full bg-slate-800 animate-skeleton" />
+                  <span className="w-14 h-2 rounded-full bg-slate-800 animate-skeleton shrink-0" />
                 )}
               </div>
             );
@@ -245,24 +267,22 @@ const BootLoader = ({ syncStatus, currentUser }) => {
   );
 };
 
-// Skeleton de transición rápida al cambiar de módulo
 const WorkspaceSkeleton = () => (
-  <div className="space-y-5 animate-pulse">
+  <div className="space-y-4 animate-pulse">
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
       {[1, 2, 3].map((n) => (
-        <div key={n} className="h-36 rounded-2xl bg-slate-800/45 border border-white/5" />
+        <div key={n} className="h-32 rounded-2xl bg-slate-800/45 border border-white/5" />
       ))}
     </div>
     <div className="h-14 rounded-2xl bg-slate-800/40 border border-white/5" />
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
       {[1, 2, 3].map((n) => (
-        <div key={n} className="h-44 rounded-2xl bg-slate-800/35 border border-white/5" />
+        <div key={n} className="h-40 rounded-2xl bg-slate-800/35 border border-white/5" />
       ))}
     </div>
   </div>
 );
 
-// Escudo Anti-Pantalla Blanca
 class SafeBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -327,7 +347,7 @@ const getMonday = (d) => {
 
 const CATS_EXTRA_LOTE = [
   { id: 'destacar', label: '✨ Destacar Vinted', defaultDestino: 'inversion', badge: 'bg-violet-500/15 text-violet-300 border-violet-400/30' },
-  { id: 'compra_rapida', label: '⚡ Compra Rápida / Uso Saldo', defaultDestino: 'saldo', badge: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-400/30' },
+  { id: 'compra_rapida', label: '⚡ Compra Rápida / Saldo', defaultDestino: 'saldo', badge: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-400/30' },
   { id: 'moviles', label: '📱 Móviles y SIMs', defaultDestino: 'inversion', badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30' },
   { id: 'embalaje', label: '📦 Embalaje / Bolsas', defaultDestino: 'inversion', badge: 'bg-amber-500/15 text-amber-300 border-amber-400/30' },
   { id: 'otros', label: '⚙️ Otro Gasto', defaultDestino: 'saldo', badge: 'bg-slate-500/15 text-slate-300 border-slate-400/30' }
@@ -370,7 +390,7 @@ const compressImg = (file) =>
   });
 
 // ============================================================================
-// PANELES SECUNDARIOS DEL DASHBOARD: LA CAJA, MULTICUENTAS Y ADMIN
+// PANELES SECUNDARIOS: LA CAJA, MULTICUENTAS Y ADMIN (ADAPTADOS A MÓVIL Y PC)
 // ============================================================================
 const VaultPanels = React.memo(function VaultPanels({
   activeTab,
@@ -734,21 +754,59 @@ const VaultPanels = React.memo(function VaultPanels({
     const superavitGlobal = Math.max(0, metrics.facturacionGlobal - metrics.inversionTotalGlobal);
     const pctMeta = metaMensual > 0 ? Math.min(100, Math.max(0, (metrics.benMesActual / metaMensual) * 100)) : 0;
 
+    const filasLotesCalculadas = lotes.map((l) => {
+      const prodsL = productos.filter((p) => p.loteId === l.id);
+      const gastosLoteAll = gastosGenerales.filter((g) => g.loteId === l.id);
+      const extrasInvHistLote =
+        (Number(l.gastoDestacados) || 0) +
+        gastosLoteAll.filter((g) => (g.destino || 'inversion') !== 'saldo').reduce((a, g) => a + (Number(g.importe) || 0), 0);
+      const gastosSaldoHistLote = gastosLoteAll.filter((g) => g.destino === 'saldo').reduce((a, g) => a + (Number(g.importe) || 0), 0);
+
+      const invL =
+        prodsL.reduce((a, p) => a + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0), 0) +
+        (Number(l.gastoEnvioProveedor) || 0) +
+        extrasInvHistLote;
+
+      const ventasAllLote = ventas.filter((v) => v.loteId === l.id);
+      const factTotalLote = ventasAllLote.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
+      const saldoActualLote = factTotalLote - gastosSaldoHistLote;
+
+      const ventasFuente = loteTableMode === 'periodo'
+        ? metrics.ventasPeriodo.filter((v) => v.loteId === l.id)
+        : ventasAllLote;
+
+      const extrasLotePeriodo = metrics.gastosExtraInvPeriodo
+        .filter((g) => g.loteId === l.id)
+        .reduce((a, g) => a + (Number(g.importe) || 0), 0);
+
+      const factL = ventasFuente.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
+      const costeVendL = ventasFuente.reduce((a, v) => {
+        const p = prodMap[v.productoId];
+        return a + (v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0));
+      }, 0);
+
+      const netoMostrar = loteTableMode === 'periodo'
+        ? (periodMode === 'historico' ? factL - invL : factL - costeVendL - extrasLotePeriodo)
+        : factL - invL;
+
+      return { lote: l, invL, factL, netoMostrar, saldoActualLote, uds: ventasFuente.length };
+    });
+
     return (
-      <div className="space-y-5 animate-view">
-        {/* 4 KPIs EJECUTIVOS GLOBALES CON CONTADORES VIVOS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div className={`${panelCard} p-5 border-l-4 border-l-slate-400 animate-cascade`} style={{ animationDelay: '0ms' }}>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Inversión Acumulada</div>
-            <div className="text-2xl font-black mt-1.5">
+      <div className="space-y-4 sm:space-y-5 animate-view">
+        {/* 4 KPIs GLOBALES (2x2 en móvil, 4 en escritorio) */}
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+          <div className={`${panelCard} p-4 sm:p-5 border-l-4 border-l-slate-400 animate-cascade`} style={{ animationDelay: '0ms' }}>
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400">Inversión Total</div>
+            <div className="text-lg sm:text-2xl font-black mt-1">
               <AnimatedCurrency value={metrics.inversionTotalGlobal} />
             </div>
-            <div className="text-xs text-slate-500 mt-1">Prendas + envíos + extras inversión</div>
+            <div className="text-[10px] sm:text-xs text-slate-500 mt-1 truncate">Prendas + envíos + extras</div>
           </div>
 
-          <div className={`${panelCard} p-5 border-l-4 border-l-cyan-400 animate-cascade`} style={{ animationDelay: '50ms' }}>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-400">Facturación Histórica</div>
-            <div className="text-2xl font-black mt-1.5 text-cyan-400">
+          <div className={`${panelCard} p-4 sm:p-5 border-l-4 border-l-cyan-400 animate-cascade`} style={{ animationDelay: '50ms' }}>
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-cyan-400">Facturación Total</div>
+            <div className="text-lg sm:text-2xl font-black mt-1 text-cyan-400">
               <AnimatedCurrency value={metrics.facturacionGlobal} />
             </div>
             <div className="w-full h-1.5 rounded-full bg-slate-800 mt-2 overflow-hidden">
@@ -757,33 +815,33 @@ const VaultPanels = React.memo(function VaultPanels({
                 style={{ width: `${Math.min(100, metrics.breakEvenPctGlobal)}%` }}
               />
             </div>
-            <div className="text-[11px] text-slate-500 mt-1">{metrics.breakEvenPctGlobal.toFixed(1)}% del Break-Even Global</div>
+            <div className="text-[10px] text-slate-500 mt-1">{metrics.breakEvenPctGlobal.toFixed(0)}% Break-Even</div>
           </div>
 
-          <div className={`${panelCard} p-5 border-l-4 ${metrics.beneficioNetoGlobal >= 0 ? 'border-l-emerald-400' : 'border-l-amber-400'} animate-cascade`} style={{ animationDelay: '100ms' }}>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Beneficio Neto Histórico</div>
-            <div className={`text-2xl font-black mt-1.5 ${metrics.beneficioNetoGlobal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+          <div className={`${panelCard} p-4 sm:p-5 border-l-4 ${metrics.beneficioNetoGlobal >= 0 ? 'border-l-emerald-400' : 'border-l-amber-400'} animate-cascade`} style={{ animationDelay: '100ms' }}>
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-400">Limpio Histórico</div>
+            <div className={`text-lg sm:text-2xl font-black mt-1 ${metrics.beneficioNetoGlobal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
               <AnimatedCurrency value={metrics.beneficioNetoGlobal} />
             </div>
-            <div className="text-xs text-slate-500 mt-1">
-              {faltaBreakEvenGlobal > 0 ? `Faltan ${fmt(faltaBreakEvenGlobal)} Break-Even` : `+${fmt(superavitGlobal)} sobre Break-Even`}
+            <div className="text-[10px] sm:text-xs text-slate-500 mt-1 truncate">
+              {faltaBreakEvenGlobal > 0 ? `Faltan ${fmt(faltaBreakEvenGlobal)}` : `+${fmt(superavitGlobal)} neto`}
             </div>
           </div>
 
-          <div className={`${panelCard} p-5 border-l-4 border-l-fuchsia-400 animate-cascade`} style={{ animationDelay: '150ms' }}>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-fuchsia-400">💳 Saldo Líquido Global</div>
-            <div className="text-2xl font-black mt-1.5 text-fuchsia-300">
+          <div className={`${panelCard} p-4 sm:p-5 border-l-4 border-l-fuchsia-400 animate-cascade`} style={{ animationDelay: '150ms' }}>
+            <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-fuchsia-400">💳 Saldo Global</div>
+            <div className="text-lg sm:text-2xl font-black mt-1 text-fuchsia-300">
               <AnimatedCurrency value={metrics.saldoDisponibleGlobal} />
             </div>
-            <div className="text-xs text-slate-500 mt-1">
-              Restado del saldo: -{fmt(metrics.gastosRestadosSaldoHist)}
+            <div className="text-[10px] sm:text-xs text-slate-500 mt-1 truncate">
+              Usado: -{fmt(metrics.gastosRestadosSaldoHist)}
             </div>
           </div>
         </div>
 
-        {/* BARRA DE FILTRO TEMPORAL MAESTRO */}
-        <div className={`${panelCard} p-3.5 flex flex-col md:flex-row items-center justify-between gap-3`}>
-          <div className="flex items-center gap-1.5 bg-black/25 p-1 rounded-xl border border-white/5">
+        {/* SELECTOR TEMPORAL MAESTRO */}
+        <div className={`${panelCard} p-3 sm:p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3`}>
+          <div className="grid grid-cols-4 md:flex items-center gap-1 bg-black/25 p-1 rounded-xl border border-white/5">
             {[
               { id: 'semanal', label: 'Semanal' },
               { id: 'mensual', label: 'Mensual' },
@@ -793,7 +851,7 @@ const VaultPanels = React.memo(function VaultPanels({
               <button
                 key={t.id}
                 onClick={() => setPeriodMode(t.id)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold btn-tactile ${
+                className={`py-2 md:py-1.5 px-2 md:px-3.5 rounded-lg text-xs font-bold text-center btn-tactile ${
                   periodMode === t.id ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -803,8 +861,8 @@ const VaultPanels = React.memo(function VaultPanels({
           </div>
 
           {periodMode !== 'historico' && (
-            <div className="flex items-center gap-2">
-              <button onClick={() => shiftPeriod(-1)} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
+            <div className="flex items-center justify-between md:justify-end gap-2">
+              <button onClick={() => shiftPeriod(-1)} className="p-2.5 md:p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
                 <ChevronLeft className="w-4 h-4" />
               </button>
               {periodMode === 'mensual' ? (
@@ -812,14 +870,14 @@ const VaultPanels = React.memo(function VaultPanels({
                   type="month"
                   value={selectedMonth}
                   onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-                  className="bg-black/30 border border-white/15 rounded-lg px-3 py-1.5 text-xs font-bold text-cyan-300 outline-none"
+                  className="flex-1 md:flex-initial bg-black/30 border border-white/15 rounded-xl px-3 py-2 md:py-1.5 text-xs font-bold text-cyan-300 outline-none text-center"
                 />
               ) : (
-                <div className="px-3.5 py-1.5 rounded-lg bg-black/30 border border-white/15 text-xs font-bold text-cyan-300 flex items-center gap-2">
-                  <Calendar className="w-3.5 h-3.5" /> {periodRange.label}
+                <div className="flex-1 md:flex-initial justify-center px-3.5 py-2 md:py-1.5 rounded-xl bg-black/30 border border-white/15 text-xs font-bold text-cyan-300 flex items-center gap-2">
+                  <Calendar className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{periodRange.label}</span>
                 </div>
               )}
-              <button onClick={() => shiftPeriod(1)} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
+              <button onClick={() => shiftPeriod(1)} className="p-2.5 md:p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
                 <ChevronRight className="w-4 h-4" />
               </button>
               <button
@@ -828,19 +886,19 @@ const VaultPanels = React.memo(function VaultPanels({
                   setSelectedYear(new Date().getFullYear());
                   setWeekStart(getMonday(new Date()));
                 }}
-                className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-400/25 text-xs font-bold btn-tactile"
+                className="px-3 py-2 md:py-1.5 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-400/25 text-xs font-bold btn-tactile"
               >
-                Actual
+                Hoy
               </button>
             </div>
           )}
         </div>
 
         {/* MÉTRICAS DEL PERIODO SELECCIONADO */}
-        <div key={`per-${periodMode}-${periodRange.start}`} className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 animate-view">
-          <div className={`${panelCard} p-5`}>
+        <div key={`per-${periodMode}-${periodRange.start}`} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 animate-view">
+          <div className={`${panelCard} p-4 sm:p-5`}>
             <div className="text-xs font-bold text-slate-400">Facturado ({periodRange.label})</div>
-            <div className="text-2xl font-black mt-2 text-cyan-300">
+            <div className="text-2xl font-black mt-1.5 text-cyan-300">
               <AnimatedCurrency value={metrics.facturacionPeriodo} />
             </div>
             <div className="text-xs text-slate-500 mt-1">
@@ -848,9 +906,9 @@ const VaultPanels = React.memo(function VaultPanels({
             </div>
           </div>
 
-          <div className={`${panelCard} p-5`}>
+          <div className={`${panelCard} p-4 sm:p-5`}>
             <div className="text-xs font-bold text-slate-400">Costes de Inversión ({periodMode})</div>
-            <div className="text-2xl font-black mt-2 text-amber-300">
+            <div className="text-2xl font-black mt-1.5 text-amber-300">
               <AnimatedCurrency
                 value={
                   periodMode === 'historico'
@@ -864,9 +922,9 @@ const VaultPanels = React.memo(function VaultPanels({
             </div>
           </div>
 
-          <div className={`${panelCard} p-5`}>
+          <div className={`${panelCard} p-4 sm:p-5`}>
             <div className="text-xs font-bold text-slate-400">Beneficio Limpio ({periodRange.label})</div>
-            <div className={`text-2xl font-black mt-2 ${metrics.beneficioLimpioPeriodo >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            <div className={`text-2xl font-black mt-1.5 ${metrics.beneficioLimpioPeriodo >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
               <AnimatedCurrency value={metrics.beneficioLimpioPeriodo} />
             </div>
             <div className="text-xs text-slate-500 mt-1">
@@ -874,7 +932,7 @@ const VaultPanels = React.memo(function VaultPanels({
             </div>
           </div>
 
-          <div className={`${panelCard} p-5`}>
+          <div className={`${panelCard} p-4 sm:p-5`}>
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-violet-300">🎯 Objetivo Mensual</span>
               <button
@@ -888,7 +946,7 @@ const VaultPanels = React.memo(function VaultPanels({
                     setEditingMeta(true);
                   }
                 }}
-                className="text-[11px] px-2 py-0.5 rounded bg-violet-500/20 text-violet-300 font-bold btn-tactile"
+                className="text-xs px-2.5 py-1 rounded-lg bg-violet-500/20 text-violet-300 font-bold btn-tactile"
               >
                 {editingMeta ? 'Guardar' : 'Editar'}
               </button>
@@ -898,10 +956,10 @@ const VaultPanels = React.memo(function VaultPanels({
                 type="number"
                 value={metaInput}
                 onChange={(e) => setMetaInput(e.target.value)}
-                className="mt-2 w-full bg-black/40 border border-violet-400/40 rounded-lg px-2.5 py-1 text-base font-black text-white"
+                className="mt-2 w-full bg-black/40 border border-violet-400/40 rounded-xl px-3 py-1.5 text-base font-black text-white"
               />
             ) : (
-              <div className="text-xl font-black mt-2 text-violet-300">
+              <div className="text-xl font-black mt-1.5 text-violet-300">
                 <AnimatedCurrency value={metrics.benMesActual} />{' '}
                 <span className="text-xs text-slate-500 font-semibold">/ {fmt(metaMensual)}</span>
               </div>
@@ -915,11 +973,11 @@ const VaultPanels = React.memo(function VaultPanels({
           </div>
         </div>
 
-        {/* GRÁFICA PRINCIPAL CON GRADIENTES + RANKING TOP */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className={`${panelCard} lg:col-span-2 p-5`}>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-black text-sm uppercase tracking-wider text-slate-300 flex items-center gap-2">
+        {/* GRÁFICA + RANKING TOP */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
+          <div className={`${panelCard} lg:col-span-2 p-4 sm:p-5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-cyan-400" /> Curva Financiera · {periodRange.label}
               </h3>
               <div className="flex items-center gap-3 text-[11px] font-bold">
@@ -927,7 +985,7 @@ const VaultPanels = React.memo(function VaultPanels({
                 <span className="flex items-center gap-1 text-emerald-300"><span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> Beneficio</span>
               </div>
             </div>
-            <div className="h-64 w-full">
+            <div className="h-56 sm:h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={metrics.chartData}>
                   <defs>
@@ -941,8 +999,8 @@ const VaultPanels = React.memo(function VaultPanels({
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                  <XAxis dataKey="name" stroke="#64748b" fontSize={11} />
-                  <YAxis stroke="#64748b" fontSize={11} />
+                  <XAxis dataKey="name" stroke="#64748b" fontSize={10} />
+                  <YAxis stroke="#64748b" fontSize={10} width={38} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#090d1a',
@@ -958,18 +1016,18 @@ const VaultPanels = React.memo(function VaultPanels({
             </div>
           </div>
 
-          <div className={`${panelCard} p-5`}>
-            <h3 className="font-black text-sm uppercase tracking-wider text-slate-300 flex items-center gap-2 mb-4">
+          <div className={`${panelCard} p-4 sm:p-5`}>
+            <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-slate-300 flex items-center gap-2 mb-4">
               <Award className="w-4 h-4 text-amber-400" /> Ranking Top Modelos
             </h3>
             {metrics.topArticulos.length === 0 ? (
-              <div className="text-xs text-slate-500 py-12 text-center">Sin ventas registradas en este periodo.</div>
+              <div className="text-xs text-slate-500 py-10 text-center">Sin ventas registradas en este periodo.</div>
             ) : (
               <div className="space-y-2.5">
                 {metrics.topArticulos.map((it, idx) => (
                   <div
                     key={idx}
-                    className="flex items-center justify-between p-3 rounded-xl bg-black/25 border border-white/5 hover:border-amber-400/30 transition animate-cascade"
+                    className="flex items-center justify-between p-3 rounded-xl bg-black/25 border border-white/5 animate-cascade"
                     style={{ animationDelay: `${idx * 45}ms` }}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 pr-2">
@@ -993,9 +1051,9 @@ const VaultPanels = React.memo(function VaultPanels({
 
         {/* COMPARATIVA DE SOCIOS + REPARTO 50/50 */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className={`${panelCard} lg:col-span-5 p-5 border-t-2 border-t-cyan-400`}>
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-black text-base text-cyan-300">Socio: Miguel ({metrics.miguel.lotesCount} lotes)</span>
+          <div className={`${panelCard} lg:col-span-5 p-4 sm:p-5 border-t-2 border-t-cyan-400`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span className="font-black text-sm sm:text-base text-cyan-300">Miguel ({metrics.miguel.lotesCount} lotes)</span>
               <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/30">
                 💳 Saldo: <AnimatedCurrency value={metrics.miguel.saldoAll} />
               </span>
@@ -1003,22 +1061,22 @@ const VaultPanels = React.memo(function VaultPanels({
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="p-2.5 rounded-xl bg-black/25">
                 <div className="text-[10px] text-slate-400 uppercase">Facturado</div>
-                <div className="font-black text-sm text-cyan-300 mt-0.5"><AnimatedCurrency value={metrics.miguel.factPer} /></div>
+                <div className="font-black text-xs sm:text-sm text-cyan-300 mt-0.5"><AnimatedCurrency value={metrics.miguel.factPer} /></div>
               </div>
               <div className="p-2.5 rounded-xl bg-black/25">
-                <div className="text-[10px] text-slate-400 uppercase">Limpio ({periodMode})</div>
-                <div className="font-black text-sm text-emerald-400 mt-0.5"><AnimatedCurrency value={metrics.miguel.netoPer} /></div>
+                <div className="text-[10px] text-slate-400 uppercase">Limpio</div>
+                <div className="font-black text-xs sm:text-sm text-emerald-400 mt-0.5"><AnimatedCurrency value={metrics.miguel.netoPer} /></div>
               </div>
               <div className="p-2.5 rounded-xl bg-black/25">
                 <div className="text-[10px] text-slate-400 uppercase">Neto Total</div>
-                <div className="font-black text-sm text-white mt-0.5"><AnimatedCurrency value={metrics.miguel.netoAll} /></div>
+                <div className="font-black text-xs sm:text-sm text-white mt-0.5"><AnimatedCurrency value={metrics.miguel.netoAll} /></div>
               </div>
             </div>
           </div>
 
-          <div className={`${panelCard} lg:col-span-5 p-5 border-t-2 border-t-emerald-400`}>
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-black text-base text-emerald-300">Socio: Esteban ({metrics.esteban.lotesCount} lotes)</span>
+          <div className={`${panelCard} lg:col-span-5 p-4 sm:p-5 border-t-2 border-t-emerald-400`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <span className="font-black text-sm sm:text-base text-emerald-300">Esteban ({metrics.esteban.lotesCount} lotes)</span>
               <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/30">
                 💳 Saldo: <AnimatedCurrency value={metrics.esteban.saldoAll} />
               </span>
@@ -1026,39 +1084,39 @@ const VaultPanels = React.memo(function VaultPanels({
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="p-2.5 rounded-xl bg-black/25">
                 <div className="text-[10px] text-slate-400 uppercase">Facturado</div>
-                <div className="font-black text-sm text-emerald-300 mt-0.5"><AnimatedCurrency value={metrics.esteban.factPer} /></div>
+                <div className="font-black text-xs sm:text-sm text-emerald-300 mt-0.5"><AnimatedCurrency value={metrics.esteban.factPer} /></div>
               </div>
               <div className="p-2.5 rounded-xl bg-black/25">
-                <div className="text-[10px] text-slate-400 uppercase">Limpio ({periodMode})</div>
-                <div className="font-black text-sm text-emerald-400 mt-0.5"><AnimatedCurrency value={metrics.esteban.netoPer} /></div>
+                <div className="text-[10px] text-slate-400 uppercase">Limpio</div>
+                <div className="font-black text-xs sm:text-sm text-emerald-400 mt-0.5"><AnimatedCurrency value={metrics.esteban.netoPer} /></div>
               </div>
               <div className="p-2.5 rounded-xl bg-black/25">
                 <div className="text-[10px] text-slate-400 uppercase">Neto Total</div>
-                <div className="font-black text-sm text-white mt-0.5"><AnimatedCurrency value={metrics.esteban.netoAll} /></div>
+                <div className="font-black text-xs sm:text-sm text-white mt-0.5"><AnimatedCurrency value={metrics.esteban.netoAll} /></div>
               </div>
             </div>
           </div>
 
-          <div className={`${panelCard} lg:col-span-2 p-5 flex flex-col justify-between border-t-2 border-t-indigo-400`}>
+          <div className={`${panelCard} lg:col-span-2 p-4 sm:p-5 flex flex-row lg:flex-col items-center lg:items-start justify-between border-t-2 border-t-indigo-400`}>
             <div>
               <span className="text-[10px] font-black uppercase text-indigo-400">Reparto 50 / 50</span>
-              <div className="text-lg font-black text-indigo-300 mt-1">
+              <div className="text-lg font-black text-indigo-300 mt-0.5">
                 <AnimatedCurrency value={metrics.beneficioLimpioPeriodo / 2} />
               </div>
               <span className="text-[10px] text-slate-500">c/u en este periodo</span>
             </div>
-            <div className="pt-2 border-t border-white/10">
+            <div className="lg:pt-2 lg:border-t lg:border-white/10 lg:w-full text-right lg:text-left">
               <div className="text-[10px] text-slate-500">50% Histórico:</div>
               <div className="text-sm font-black"><AnimatedCurrency value={metrics.beneficioNetoGlobal / 2} /></div>
             </div>
           </div>
         </div>
 
-        {/* MATRIZ FINANCIERA POR LOTES + ÚLTIMAS VENTAS */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-          <div className={`${panelCard} xl:col-span-7 p-5`}>
+        {/* MATRIZ POR LOTES (TARJETAS EN MÓVIL + TABLA EN PC) + ÚLTIMAS VENTAS */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5">
+          <div className={`${panelCard} xl:col-span-7 p-4 sm:p-5`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h3 className="font-black text-sm uppercase tracking-wider text-slate-300 flex items-center gap-2">
+              <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-slate-300 flex items-center gap-2">
                 <Layers className="w-4 h-4 text-emerald-400" /> Matriz Financiera por Lotes
               </h3>
               <div className="flex bg-black/30 p-1 rounded-lg border border-white/10 text-[11px] font-bold">
@@ -1076,7 +1134,43 @@ const VaultPanels = React.memo(function VaultPanels({
                 </button>
               </div>
             </div>
-            <div className="overflow-x-auto">
+
+            {/* Vista Móvil: Tarjetas Táctiles de Lotes */}
+            <div className="md:hidden space-y-2.5">
+              {filasLotesCalculadas.map(({ lote, invL, factL, netoMostrar, saldoActualLote }) => (
+                <div
+                  key={lote.id}
+                  onClick={() => onOpenLote(lote.id)}
+                  className="p-3.5 rounded-xl bg-black/25 border border-white/10 active:scale-[0.99] transition space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-sm text-cyan-300">{lote.nombre}</span>
+                    <span className="text-[11px] uppercase font-bold text-slate-400">{lote.propietario || '—'}</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 text-center text-[11px]">
+                    <div className="p-1.5 rounded-lg bg-white/5">
+                      <div className="text-[9px] text-slate-400">Inv.</div>
+                      <div className="font-bold">{fmt(invL)}</div>
+                    </div>
+                    <div className="p-1.5 rounded-lg bg-cyan-500/10">
+                      <div className="text-[9px] text-cyan-300">Sacado</div>
+                      <div className="font-bold text-cyan-300">{fmt(factL)}</div>
+                    </div>
+                    <div className="p-1.5 rounded-lg bg-emerald-500/10">
+                      <div className="text-[9px] text-emerald-300">Limpio</div>
+                      <div className={`font-black ${netoMostrar >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmt(netoMostrar)}</div>
+                    </div>
+                    <div className="p-1.5 rounded-lg bg-fuchsia-500/10">
+                      <div className="text-[9px] text-fuchsia-300">Saldo</div>
+                      <div className="font-black text-fuchsia-300">{fmt(saldoActualLote)}</div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Vista Escritorio: Tabla Completa */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="uppercase text-slate-400 border-b border-white/10">
                   <tr>
@@ -1089,66 +1183,30 @@ const VaultPanels = React.memo(function VaultPanels({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {lotes.map((l) => {
-                    const prodsL = productos.filter((p) => p.loteId === l.id);
-                    const gastosLoteAll = gastosGenerales.filter((g) => g.loteId === l.id);
-                    const extrasInvHistLote =
-                      (Number(l.gastoDestacados) || 0) +
-                      gastosLoteAll.filter((g) => (g.destino || 'inversion') !== 'saldo').reduce((a, g) => a + (Number(g.importe) || 0), 0);
-                    const gastosSaldoHistLote = gastosLoteAll.filter((g) => g.destino === 'saldo').reduce((a, g) => a + (Number(g.importe) || 0), 0);
-
-                    const invL =
-                      prodsL.reduce((a, p) => a + (Number(p.precioCompra) || 0) * (Number(p.unidadesCompradas) || 0), 0) +
-                      (Number(l.gastoEnvioProveedor) || 0) +
-                      extrasInvHistLote;
-
-                    const ventasAllLote = ventas.filter((v) => v.loteId === l.id);
-                    const factTotalLote = ventasAllLote.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
-                    const saldoActualLote = factTotalLote - gastosSaldoHistLote;
-
-                    const ventasFuente = loteTableMode === 'periodo'
-                      ? metrics.ventasPeriodo.filter((v) => v.loteId === l.id)
-                      : ventasAllLote;
-
-                    const extrasLotePeriodo = metrics.gastosExtraInvPeriodo
-                      .filter((g) => g.loteId === l.id)
-                      .reduce((a, g) => a + (Number(g.importe) || 0), 0);
-
-                    const factL = ventasFuente.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0);
-                    const costeVendL = ventasFuente.reduce((a, v) => {
-                      const p = prodMap[v.productoId];
-                      return a + (v.precioCompra !== undefined ? Number(v.precioCompra) : Number(p?.precioCompra || 0));
-                    }, 0);
-
-                    const netoMostrar = loteTableMode === 'periodo'
-                      ? (periodMode === 'historico' ? factL - invL : factL - costeVendL - extrasLotePeriodo)
-                      : factL - invL;
-
-                    return (
-                      <tr key={l.id} onClick={() => onOpenLote(l.id)} className="hover:bg-white/5 cursor-pointer transition-colors">
-                        <td className="py-2.5 px-2 font-bold text-cyan-300">{l.nombre}</td>
-                        <td className="py-2.5 px-2 capitalize">{l.propietario || '—'}</td>
-                        <td className="py-2.5 px-2">{fmt(invL)}</td>
-                        <td className="py-2.5 px-2 font-bold text-cyan-300">{fmt(factL)}</td>
-                        <td className={`py-2.5 px-2 font-black ${netoMostrar >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmt(netoMostrar)}</td>
-                        <td className="py-2.5 px-2 font-black text-fuchsia-300">{fmt(saldoActualLote)}</td>
-                      </tr>
-                    );
-                  })}
+                  {filasLotesCalculadas.map(({ lote, invL, factL, netoMostrar, saldoActualLote }) => (
+                    <tr key={lote.id} onClick={() => onOpenLote(lote.id)} className="hover:bg-white/5 cursor-pointer transition-colors">
+                      <td className="py-2.5 px-2 font-bold text-cyan-300">{lote.nombre}</td>
+                      <td className="py-2.5 px-2 capitalize">{lote.propietario || '—'}</td>
+                      <td className="py-2.5 px-2">{fmt(invL)}</td>
+                      <td className="py-2.5 px-2 font-bold text-cyan-300">{fmt(factL)}</td>
+                      <td className={`py-2.5 px-2 font-black ${netoMostrar >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>{fmt(netoMostrar)}</td>
+                      <td className="py-2.5 px-2 font-black text-fuchsia-300">{fmt(saldoActualLote)}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           </div>
 
-          <div className={`${panelCard} xl:col-span-5 p-5`}>
-            <h3 className="font-black text-sm uppercase tracking-wider text-slate-300 mb-4">
+          <div className={`${panelCard} xl:col-span-5 p-4 sm:p-5`}>
+            <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-slate-300 mb-4">
               Últimas Ventas ({metrics.ventasPeriodo.length})
             </h3>
             <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
               {metrics.ventasPeriodo.slice(0, 50).map((v, idx) => (
                 <div
                   key={v.id}
-                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-black/25 border border-white/5 hover:border-white/15 transition text-xs animate-cascade"
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-black/25 border border-white/5 text-xs animate-cascade"
                   style={{ animationDelay: `${Math.min(idx * 25, 300)}ms` }}
                 >
                   <div className="min-w-0">
@@ -1160,8 +1218,8 @@ const VaultPanels = React.memo(function VaultPanels({
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="font-black text-emerald-400">{fmt(v.precioVenta)}</span>
-                    <button onClick={() => onEditVenta(v)} className="px-2 py-1 rounded bg-cyan-500/15 text-cyan-300 font-bold btn-tactile">Editar</button>
-                    <button onClick={() => onVoidVenta(v)} className="px-2 py-1 rounded bg-rose-500/15 text-rose-300 font-bold btn-tactile">X</button>
+                    <button onClick={() => onEditVenta(v)} className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 font-bold btn-tactile">Editar</button>
+                    <button onClick={() => onVoidVenta(v)} className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 font-bold btn-tactile">X</button>
                   </div>
                 </div>
               ))}
@@ -1175,44 +1233,44 @@ const VaultPanels = React.memo(function VaultPanels({
   if (activeTab === 'multicuentas') {
     const yearActual = String(new Date().getFullYear());
     return (
-      <div className="space-y-5 animate-view">
-        <div className={`${panelCard} p-5 flex flex-wrap items-center justify-between gap-4`}>
+      <div className="space-y-4 sm:space-y-5 animate-view">
+        <div className={`${panelCard} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}>
           <div>
-            <h2 className="text-lg font-black flex items-center gap-2">
-              <Smartphone className="w-5 h-5 text-cyan-400" /> Panel de Multicuentas y Control DAC7 ({yearActual})
+            <h2 className="text-base sm:text-lg font-black flex items-center gap-2">
+              <Smartphone className="w-5 h-5 text-cyan-400" /> Multicuentas y Control DAC7 ({yearActual})
             </h2>
-            <p className="text-xs text-slate-400">Umbral fiscal anual por cuenta Particular: 30 ventas o 2.000 €</p>
+            <p className="text-xs text-slate-400">Umbral fiscal anual Particular: 30 ventas o 2.000 €</p>
           </div>
           <button
             onClick={() => { setEditingCuenta(null); setShowCuentaForm(!showCuentaForm); }}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 btn-tactile"
+            className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1.5 btn-tactile"
           >
-            <Plus className="w-4 h-4" /> Añadir Cuenta
+            <Plus className="w-4 h-4" /> Añadir Multicuenta
           </button>
         </div>
 
         {showCuentaForm && (
-          <form onSubmit={handleSubmitCuenta} className={`${panelCard} p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-modal`}>
-            <input placeholder="Dispositivo (ej: iPhone 11)" value={cForm.dispositivo} onChange={(e) => setCForm({ ...cForm, dispositivo: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <input placeholder="Usuario Vinted *" required value={cForm.usuarioVinted} onChange={(e) => setCForm({ ...cForm, usuarioVinted: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <input placeholder="Contraseña Vinted" value={cForm.passwordVinted} onChange={(e) => setCForm({ ...cForm, passwordVinted: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <input placeholder="Email" value={cForm.email} onChange={(e) => setCForm({ ...cForm, email: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <input placeholder="Teléfono SIM" value={cForm.telefono} onChange={(e) => setCForm({ ...cForm, telefono: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <input placeholder="PIN / PUK SIM" value={cForm.pinSim} onChange={(e) => setCForm({ ...cForm, pinSim: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <input placeholder="IBAN" value={cForm.iban} onChange={(e) => setCForm({ ...cForm, iban: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
+          <form onSubmit={handleSubmitCuenta} className={`${panelCard} p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 animate-view`}>
+            <input placeholder="Dispositivo (ej: iPhone 11)" value={cForm.dispositivo} onChange={(e) => setCForm({ ...cForm, dispositivo: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <input placeholder="Usuario Vinted *" required value={cForm.usuarioVinted} onChange={(e) => setCForm({ ...cForm, usuarioVinted: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <input placeholder="Contraseña Vinted" value={cForm.passwordVinted} onChange={(e) => setCForm({ ...cForm, passwordVinted: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <input placeholder="Email" value={cForm.email} onChange={(e) => setCForm({ ...cForm, email: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <input placeholder="Teléfono SIM" value={cForm.telefono} onChange={(e) => setCForm({ ...cForm, telefono: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <input placeholder="PIN / PUK SIM" value={cForm.pinSim} onChange={(e) => setCForm({ ...cForm, pinSim: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <input placeholder="IBAN" value={cForm.iban} onChange={(e) => setCForm({ ...cForm, iban: e.target.value })} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
             <div className="flex gap-2">
-              <select value={cForm.tipo} onChange={(e) => setCForm({ ...cForm, tipo: e.target.value })} className="bg-[#0d1326] border border-white/15 rounded-xl px-2.5 py-2 text-xs w-1/2">
+              <select value={cForm.tipo} onChange={(e) => setCForm({ ...cForm, tipo: e.target.value })} className="bg-[#0d1326] border border-white/15 rounded-xl px-2.5 py-2.5 text-xs w-1/2">
                 <option value="Particular">Particular</option>
                 <option value="Vinted Pro">Vinted Pro</option>
               </select>
-              <select value={cForm.responsable} onChange={(e) => setCForm({ ...cForm, responsable: e.target.value })} className="bg-[#0d1326] border border-white/15 rounded-xl px-2.5 py-2 text-xs w-1/2">
+              <select value={cForm.responsable} onChange={(e) => setCForm({ ...cForm, responsable: e.target.value })} className="bg-[#0d1326] border border-white/15 rounded-xl px-2.5 py-2.5 text-xs w-1/2">
                 <option value="miguel">Miguel</option>
                 <option value="esteban">Esteban</option>
               </select>
             </div>
             <div className="sm:col-span-2 lg:col-span-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setShowCuentaForm(false)} className="px-4 py-2 rounded-xl bg-white/10 text-xs btn-tactile">Cancelar</button>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs btn-tactile">Guardar Cuenta</button>
+              <button type="button" onClick={() => setShowCuentaForm(false)} className="px-4 py-2.5 rounded-xl bg-white/10 text-xs btn-tactile">Cancelar</button>
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs btn-tactile">Guardar Cuenta</button>
             </div>
           </form>
         )}
@@ -1226,7 +1284,7 @@ const VaultPanels = React.memo(function VaultPanels({
             const isPro = c.tipo === 'Vinted Pro';
 
             return (
-              <div key={c.id} className={`${panelCard} p-5 space-y-3 animate-cascade`} style={{ animationDelay: `${idx * 50}ms` }}>
+              <div key={c.id} className={`${panelCard} p-4 sm:p-5 space-y-3 animate-cascade`} style={{ animationDelay: `${idx * 50}ms` }}>
                 <div className="flex items-start justify-between">
                   <div>
                     <div className="flex items-center gap-2">
@@ -1240,30 +1298,30 @@ const VaultPanels = React.memo(function VaultPanels({
                     </div>
                   </div>
                   <div className="flex gap-1.5">
-                    <button onClick={() => { setEditingCuenta(c); setCForm({ ...c }); setShowCuentaForm(true); }} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"><Edit3 className="w-3.5 h-3.5 text-cyan-300" /></button>
-                    <button onClick={() => onDeleteCuenta(c.id)} className="p-1.5 rounded-lg bg-white/5 hover:bg-rose-500/20 btn-tactile"><Trash2 className="w-3.5 h-3.5 text-rose-400" /></button>
+                    <button onClick={() => { setEditingCuenta(c); setCForm({ ...c }); setShowCuentaForm(true); }} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"><Edit3 className="w-4 h-4 text-cyan-300" /></button>
+                    <button onClick={() => onDeleteCuenta(c.id)} className="p-2 rounded-lg bg-white/5 hover:bg-rose-500/20 btn-tactile"><Trash2 className="w-4 h-4 text-rose-400" /></button>
                   </div>
                 </div>
 
-                <div className="text-[11px] text-slate-400 grid grid-cols-2 gap-2 bg-black/20 p-2.5 rounded-xl border border-white/5">
+                <div className="text-[11px] text-slate-400 grid grid-cols-1 sm:grid-cols-2 gap-1.5 bg-black/20 p-2.5 rounded-xl border border-white/5">
                   <div className="truncate">📧 {c.email || '—'}</div>
                   <div className="truncate">📞 {c.telefono || '—'} {c.pinSim ? `(${c.pinSim})` : ''}</div>
                 </div>
 
                 <div className="flex items-center justify-between text-xs bg-black/25 p-2.5 rounded-xl border border-white/5">
                   <span>Clave: <strong className="font-mono">{visiblePass[c.id] ? c.passwordVinted || '—' : '••••••••'}</strong></span>
-                  <div className="flex gap-1">
-                    <button onClick={() => setVisiblePass({ ...visiblePass, [c.id]: !visiblePass[c.id] })} className="p-1.5 rounded bg-white/5 hover:bg-white/10 btn-tactile">
-                      {visiblePass[c.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  <div className="flex gap-1.5">
+                    <button onClick={() => setVisiblePass({ ...visiblePass, [c.id]: !visiblePass[c.id] })} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile">
+                      {visiblePass[c.id] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                     <button
                       onClick={() => {
                         navigator.clipboard.writeText(c.passwordVinted || '');
                         notify && notify(`Clave de @${c.usuarioVinted} copiada`);
                       }}
-                      className="p-1.5 rounded bg-white/5 hover:bg-white/10 btn-tactile"
+                      className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"
                     >
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
@@ -1291,43 +1349,43 @@ const VaultPanels = React.memo(function VaultPanels({
   }
 
   return (
-    <div className="space-y-5 animate-view">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className={`${panelCard} p-5 space-y-3`}>
+    <div className="space-y-4 sm:space-y-5 animate-view">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+        <div className={`${panelCard} p-4 sm:p-5 space-y-3`}>
           <h3 className="font-black text-base flex items-center gap-2"><KeyRound className="w-4 h-4 text-cyan-400" /> Credenciales de Socios</h3>
-          <div className="flex gap-2">
-            <input placeholder="Nueva clave Miguel" value={newPassMiguel} onChange={(e) => setNewPassMiguel(e.target.value)} className="flex-1 bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <button onClick={() => { if (newPassMiguel.trim()) { onChangePassword('miguel', newPassMiguel.trim()); setNewPassMiguel(''); } }} className="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs btn-tactile">Actualizar Miguel</button>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input placeholder="Nueva clave Miguel" value={newPassMiguel} onChange={(e) => setNewPassMiguel(e.target.value)} className="flex-1 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <button onClick={() => { if (newPassMiguel.trim()) { onChangePassword('miguel', newPassMiguel.trim()); setNewPassMiguel(''); } }} className="px-4 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs btn-tactile">Actualizar Miguel</button>
           </div>
-          <div className="flex gap-2">
-            <input placeholder="Nueva clave Esteban" value={newPassEsteban} onChange={(e) => setNewPassEsteban(e.target.value)} className="flex-1 bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-            <button onClick={() => { if (newPassEsteban.trim()) { onChangePassword('esteban', newPassEsteban.trim()); setNewPassEsteban(''); } }} className="px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs btn-tactile">Actualizar Esteban</button>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input placeholder="Nueva clave Esteban" value={newPassEsteban} onChange={(e) => setNewPassEsteban(e.target.value)} className="flex-1 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+            <button onClick={() => { if (newPassEsteban.trim()) { onChangePassword('esteban', newPassEsteban.trim()); setNewPassEsteban(''); } }} className="px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs btn-tactile">Actualizar Esteban</button>
           </div>
         </div>
 
-        <div className={`${panelCard} p-5 space-y-3`}>
+        <div className={`${panelCard} p-4 sm:p-5 space-y-3`}>
           <h3 className="font-black text-base flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Backups y Base de Datos</h3>
-          <div className="flex flex-wrap gap-2.5">
-            <button onClick={onExportCSV} className="px-3.5 py-2 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-3.5 h-3.5" /> Exportar .CSV</button>
-            <button onClick={onExportJSON} className="px-3.5 py-2 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-3.5 h-3.5" /> Backup .JSON</button>
-            <label className="px-3.5 py-2 rounded-xl bg-violet-500/20 text-violet-300 border border-violet-400/30 font-bold text-xs flex items-center gap-1.5 cursor-pointer btn-tactile">
-              <Upload className="w-3.5 h-3.5" /> Restaurar .JSON
+          <div className="grid grid-cols-2 gap-2.5">
+            <button onClick={onExportCSV} className="justify-center px-3 py-2.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Excel .CSV</button>
+            <button onClick={onExportJSON} className="justify-center px-3 py-2.5 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Backup .JSON</button>
+            <label className="justify-center px-3 py-2.5 rounded-xl bg-violet-500/20 text-violet-300 border border-violet-400/30 font-bold text-xs flex items-center gap-1.5 cursor-pointer btn-tactile">
+              <Upload className="w-4 h-4" /> Restaurar .JSON
               <input type="file" accept=".json" onChange={onImportJSON} className="hidden" />
             </label>
-            <button onClick={onCleanOrphanSales} className="px-3.5 py-2 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><RefreshCw className="w-3.5 h-3.5" /> Limpiar Huérfanas</button>
+            <button onClick={onCleanOrphanSales} className="justify-center px-3 py-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><RefreshCw className="w-4 h-4" /> Limpiar Huérfanas</button>
           </div>
         </div>
       </div>
 
-      <div className={`${panelCard} p-5`}>
+      <div className={`${panelCard} p-4 sm:p-5`}>
         <h3 className="font-black text-base flex items-center gap-2 mb-3">
           <Activity className="w-4 h-4 text-indigo-400" /> Registro de Auditoría en Tiempo Real
         </h3>
         <div className="space-y-1.5 max-h-72 overflow-y-auto text-xs pr-1">
           {logs.slice(0, 45).map((lg, idx) => (
-            <div key={lg.id} className="flex justify-between px-3 py-2 rounded-lg bg-black/25 border border-white/5 animate-cascade" style={{ animationDelay: `${Math.min(idx * 20, 240)}ms` }}>
+            <div key={lg.id} className="flex flex-col sm:flex-row sm:justify-between gap-0.5 px-3 py-2 rounded-lg bg-black/25 border border-white/5 animate-cascade" style={{ animationDelay: `${Math.min(idx * 20, 240)}ms` }}>
               <span><strong className="uppercase text-cyan-300">{lg.usuario}:</strong> {lg.accion}</span>
-              <span className="text-slate-500">{lg.fecha ? new Date(lg.fecha).toLocaleString('es-ES') : ''}</span>
+              <span className="text-[11px] text-slate-500">{lg.fecha ? new Date(lg.fecha).toLocaleString('es-ES') : ''}</span>
             </div>
           ))}
         </div>
@@ -1337,7 +1395,7 @@ const VaultPanels = React.memo(function VaultPanels({
 });
 
 // ============================================================================
-// APLICACIÓN PRINCIPAL DEL DASHBOARD ERP
+// APLICACIÓN PRINCIPAL DEL DASHBOARD ERP (100% OPTIMIZADA MÓVIL + PC)
 // ============================================================================
 function MainApp() {
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -1346,8 +1404,8 @@ function MainApp() {
   const [loginPass, setLoginPass] = useState('');
   const [loginErr, setLoginErr] = useState('');
   const [darkMode, setDarkMode] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Estado de carga real de cada canal de Firebase + Skeleton de transición
   const [syncStatus, setSyncStatus] = useState({
     auth: false,
     lotes: false,
@@ -1361,14 +1419,13 @@ function MainApp() {
   const [viewSkeleton, setViewSkeleton] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
-  // Sistema de Notificaciones Toast Profesionales
   const [toasts, setToasts] = useState([]);
   const notify = useCallback((msg, type = 'success') => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev.slice(-3), { id, msg, type }]);
+    setToasts((prev) => [...prev.slice(-2), { id, msg, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+    }, 3000);
   }, []);
 
   const [activeTab, setActiveTab] = useState('lotes');
@@ -1379,7 +1436,6 @@ function MainApp() {
   const [onlyStale, setOnlyStale] = useState(false);
   const [showPlantillaFields, setShowPlantillaFields] = useState(false);
 
-  // Gastos Extra: 'inversion' o 'saldo'
   const [exConcepto, setExConcepto] = useState('');
   const [exImporte, setExImporte] = useState('');
   const [exCat, setExCat] = useState('destacar');
@@ -1430,7 +1486,6 @@ function MainApp() {
   const [calcOferta, setCalcOferta] = useState('40');
   const [calcDestacar, setCalcDestacar] = useState('0');
 
-  // Conexión en vivo a Firebase con rastreo exacto de progreso
   useEffect(() => {
     const markReady = (k) => setSyncStatus((prev) => (prev[k] ? prev : { ...prev, [k]: true }));
 
@@ -1487,7 +1542,6 @@ function MainApp() {
       })
     ];
 
-    // Failsafe máximo de 2.8s por si la red móvil tarda
     const safetyTimer = setTimeout(() => setBootFinished(true), 2800);
     return () => {
       unsubs.forEach((u) => u());
@@ -1498,17 +1552,18 @@ function MainApp() {
   useEffect(() => {
     const allDone = Object.values(syncStatus).every(Boolean);
     if (allDone && !bootFinished) {
-      const t = setTimeout(() => setBootFinished(true), 380);
+      const t = setTimeout(() => setBootFinished(true), 360);
       return () => clearTimeout(t);
     }
   }, [syncStatus, bootFinished]);
 
-  // Micro-skeleton suave al cambiar de sección principal
   const navigateWithTransition = useCallback((nextTab, loteId = null) => {
+    setMobileMenuOpen(false);
     setViewSkeleton(true);
     setActiveTab(nextTab);
     setSelectedLoteId(loteId);
-    setTimeout(() => setViewSkeleton(false), 160);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setTimeout(() => setViewSkeleton(false), 150);
   }, []);
 
   useEffect(() => {
@@ -1518,6 +1573,7 @@ function MainApp() {
         setSpotlightOpen((o) => !o);
       } else if (e.key === 'Escape') {
         setSpotlightOpen(false);
+        setMobileMenuOpen(false);
       }
     };
     window.addEventListener('keydown', handler);
@@ -1544,7 +1600,7 @@ function MainApp() {
       setCurrentUser(loginUser);
       setLoginPass('');
       setLoginErr('');
-      notify(`Bienvenido al panel, ${loginUser === 'miguel' ? 'Miguel' : 'Esteban'}`);
+      notify(`Bienvenido, ${loginUser === 'miguel' ? 'Miguel' : 'Esteban'}`);
     } else {
       setLoginErr('Contraseña incorrecta');
     }
@@ -1741,7 +1797,7 @@ function MainApp() {
       if (editingExtraId) {
         await updateDoc(doc(db, 'gastos_generales', editingExtraId), payload);
         setEditingExtraId(null);
-        notify('Movimiento actualizado correctamente');
+        notify('Movimiento actualizado');
       } else {
         await addDoc(collection(db, 'gastos_generales'), payload);
         notify(exDestino === 'saldo' ? `-${fmt(payload.importe)} restados del Saldo` : `+${fmt(payload.importe)} añadidos a Inversión`);
@@ -1784,7 +1840,7 @@ function MainApp() {
         creadoEn: new Date().toISOString(),
         lastRelistAt: new Date().toISOString()
       });
-      notify(`"${pNombre.trim()}" (${udsFinal} uds) subido al stock`);
+      notify(`"${pNombre.trim()}" (${udsFinal} uds) añadido`);
       setPNombre('');
       setPUds('');
       setPCoste('');
@@ -1815,7 +1871,7 @@ function MainApp() {
       creadoEn: new Date().toISOString(),
       lastRelistAt: new Date().toISOString()
     });
-    notify(`Artículo "${p.nombre}" duplicado`);
+    notify(`"${p.nombre}" duplicado`);
   };
 
   const abrirVenta = (prod, preTalla = '') => {
@@ -2014,7 +2070,6 @@ function MainApp() {
     notify('Copia de seguridad restaurada');
   };
 
-  // 1) PANTALLA DE CARGA CORPORATIVA MIENTRAS CONECTA FIREBASE
   if (!bootFinished) {
     return (
       <>
@@ -2024,7 +2079,6 @@ function MainApp() {
     );
   }
 
-  // 2) LOGIN EJECUTIVO CON AURORA ANIMADA
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-[#050811] text-white flex items-center justify-center p-4 relative overflow-hidden">
@@ -2032,7 +2086,7 @@ function MainApp() {
         <div className="absolute -top-32 -left-24 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl animate-aurora" />
         <div className="absolute -bottom-32 -right-24 w-96 h-96 bg-cyan-500/20 rounded-full blur-3xl animate-aurora" />
 
-        <form onSubmit={handleLogin} className="w-full max-w-md bg-[#0d1323]/90 border border-slate-800 backdrop-blur-2xl rounded-3xl p-8 shadow-2xl space-y-6 relative z-10 animate-modal">
+        <form onSubmit={handleLogin} className="w-full max-w-md bg-[#0d1323]/90 border border-slate-800 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative z-10 animate-view">
           <div className="text-center">
             <span className="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-widest bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">
               ERP Dashboard · 50 / 50
@@ -2065,7 +2119,7 @@ function MainApp() {
               value={loginPass}
               onChange={(e) => setLoginPass(e.target.value)}
               placeholder="Contraseña de acceso..."
-              className="w-full bg-black/40 border border-white/15 rounded-2xl px-4 py-3 text-sm outline-none focus:border-cyan-400 transition"
+              className="w-full bg-black/40 border border-white/15 rounded-2xl px-4 py-3.5 text-sm outline-none focus:border-cyan-400 transition"
               required
             />
             {loginErr && <p className="text-xs text-rose-400 mt-2 font-bold">{loginErr}</p>}
@@ -2096,24 +2150,24 @@ function MainApp() {
   const sectionTitle =
     activeTab === 'lotes'
       ? selectedLote
-        ? `Mis Lotes  /  ${selectedLote.nombre}`
-        : 'Panel de Lotes e Inventario'
+        ? selectedLote.nombre
+        : 'Mis Lotes e Inventario'
       : activeTab === 'caja'
-      ? 'Dashboard Financiero · La Caja'
+      ? 'La Caja Global'
       : activeTab === 'multicuentas'
-      ? 'Control de Multicuentas y DAC7'
-      : 'Administración y Copias de Seguridad';
+      ? 'Multicuentas DAC7'
+      : 'Administración';
 
   return (
     <div className={`min-h-screen flex ${darkMode ? 'bg-[#060913] text-white' : 'bg-slate-100 text-slate-900'}`}>
       <MotionStyles />
 
-      {/* CONTENEDOR DE NOTIFICACIONES TOAST ANIMADAS */}
-      <div className="fixed top-4 right-4 z-[60] space-y-2 pointer-events-none">
+      {/* NOTIFICACIONES TOAST CENTRADAS EN MÓVIL / DERECHA EN PC */}
+      <div className="fixed top-3 inset-x-4 sm:inset-x-auto sm:right-4 z-[70] space-y-2 pointer-events-none flex flex-col items-center sm:items-end">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="pointer-events-auto px-4 py-3 rounded-2xl bg-[#0e1528]/95 border border-cyan-400/35 backdrop-blur-xl shadow-2xl flex items-center gap-2.5 text-xs font-bold text-white animate-toast"
+            className="pointer-events-auto px-4 py-2.5 rounded-2xl bg-[#0e1528]/95 border border-cyan-400/40 backdrop-blur-xl shadow-2xl flex items-center gap-2 text-xs font-bold text-white animate-toast"
           >
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{t.msg}</span>
@@ -2122,7 +2176,149 @@ function MainApp() {
       </div>
 
       {/* =====================================================================
-          SIDEBAR LATERAL FIJO EJECUTIVO
+          MENÚ DESLIZANTE MÓVIL (DRAWER CON ENVÍOS, CALCULADORA, SALDO Y SALIR)
+      ====================================================================== */}
+      {mobileMenuOpen && (
+        <div className="md:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm animate-backdrop"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div
+            className={`relative w-76 max-w-[84vw] h-full flex flex-col justify-between p-5 z-10 border-r animate-drawer ${
+              darkMode ? 'bg-[#090e1c] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="space-y-5 overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center font-black text-white">
+                    V
+                  </div>
+                  <div>
+                    <div className="font-black text-sm">VINTED CONTROL</div>
+                    <div className="text-[11px] text-emerald-400 font-bold capitalize">Socio: {currentUser}</div>
+                  </div>
+                </div>
+                <button onClick={() => setMobileMenuOpen(false)} className="p-2 rounded-xl bg-white/5">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Tarjeta de Saldo Disponible en Móvil */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-fuchsia-500/20 via-indigo-500/10 to-transparent border border-fuchsia-400/35">
+                <div className="text-[10px] font-black uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5" /> Mi Saldo Disponible
+                </div>
+                <div className="text-2xl font-black mt-1">
+                  <AnimatedCurrency value={resumenSocio.saldoTotal} />
+                </div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  Beneficio limpio: <strong className="text-emerald-400"><AnimatedCurrency value={resumenSocio.limpio} /></strong>
+                </div>
+              </div>
+
+              {/* Herramientas Operativas Rápidas para Móvil */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 px-1">
+                  Herramientas Rápidas
+                </div>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setVentaModal({ prod: null, quickMode: true });
+                    setQuickSearch('');
+                    setVCuentaId(cuentas[0]?.id || '');
+                    setVFecha(todayISO);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow btn-tactile"
+                >
+                  <Zap className="w-4 h-4" /> Registrar Venta Rápida
+                </button>
+
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setEnviosOpen(true);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center justify-between btn-tactile"
+                >
+                  <span className="flex items-center gap-2.5"><Truck className="w-4 h-4 text-amber-300" /> Cola de Envíos</span>
+                  <span className="px-2.5 py-0.5 rounded-lg bg-amber-400/20 text-amber-300 font-black">
+                    {enviosPendientes.length}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setCalcOpen(true);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center gap-2.5 btn-tactile"
+                >
+                  <Calculator className="w-4 h-4 text-violet-300" /> Calculadora de Regateos / ROI
+                </button>
+
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setSpotlightOpen(true);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center gap-2.5 btn-tactile"
+                >
+                  <Search className="w-4 h-4 text-cyan-300" /> Buscar Prenda o Talla
+                </button>
+              </div>
+
+              {/* Navegación Completa */}
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 px-1 mb-1">
+                  Secciones
+                </div>
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => navigateWithTransition(item.id, null)}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left text-xs font-black btn-tactile ${
+                        active ? 'bg-indigo-600 text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" /> {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Ajustes y Cerrar Sesión en Móvil */}
+            <div className="pt-4 border-t border-white/10 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => setDarkMode(!darkMode)}
+                className="py-2.5 px-3 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center justify-center gap-1.5 btn-tactile"
+              >
+                {darkMode ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
+                {darkMode ? 'Claro' : 'Oscuro'}
+              </button>
+              <button
+                onClick={() => {
+                  localStorage.removeItem('vc_partner');
+                  setCurrentUser(null);
+                  setMobileMenuOpen(false);
+                }}
+                className="py-2.5 px-3 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-400/25 text-xs font-bold flex items-center justify-center gap-1.5 btn-tactile"
+              >
+                <LogOut className="w-4 h-4" /> Salir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          SIDEBAR LATERAL FIJO (SOLO ORDENADOR / TABLET HORIZONTAL)
       ====================================================================== */}
       <aside
         className={`hidden md:flex md:w-64 lg:w-68 shrink-0 flex-col justify-between border-r sticky top-0 h-screen p-4 ${
@@ -2142,7 +2338,6 @@ function MainApp() {
             </div>
           </div>
 
-          {/* Widget vivo de Saldo Disponible en Sidebar */}
           <div className="p-3.5 rounded-2xl bg-gradient-to-br from-fuchsia-500/15 via-indigo-500/10 to-transparent border border-fuchsia-400/30">
             <div className="text-[10px] font-black uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
               <CreditCard className="w-3.5 h-3.5" /> Mi Saldo Disponible
@@ -2245,28 +2440,44 @@ function MainApp() {
       </aside>
 
       {/* =====================================================================
-          ÁREA DE TRABAJO PRINCIPAL
+          ÁREA DE TRABAJO PRINCIPAL (ADAPTADA MÓVIL + ESCRITORIO)
       ====================================================================== */}
-      <div className="flex-1 flex flex-col min-w-0 pb-24 md:pb-8">
+      <div className="flex-1 flex flex-col min-w-0 pb-28 md:pb-8">
         <header
-          className={`sticky top-0 z-20 border-b px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 backdrop-blur-xl ${
-            darkMode ? 'bg-[#060913]/85 border-slate-800/90' : 'bg-white/90 border-slate-200'
+          className={`sticky top-0 z-20 border-b px-3 sm:px-6 py-3 flex items-center justify-between gap-2 backdrop-blur-xl ${
+            darkMode ? 'bg-[#060913]/88 border-slate-800/90' : 'bg-white/90 border-slate-200'
           }`}
         >
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-widest text-indigo-400">
-              Vinted Control ERP · Tiempo Real
+          <div className="flex items-center gap-2.5 min-w-0">
+            {/* Botón Menú Hamburguesa en Móvil */}
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="md:hidden relative p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile shrink-0"
+              aria-label="Abrir menú"
+            >
+              <Menu className="w-5 h-5 text-cyan-300" />
+              {enviosPendientes.length > 0 && (
+                <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
+                  {enviosPendientes.length}
+                </span>
+              )}
+            </button>
+
+            <div className="min-w-0">
+              <div className="hidden sm:block text-[10px] font-bold uppercase tracking-widest text-indigo-400">
+                Vinted Control ERP · Tiempo Real
+              </div>
+              <h1 className="text-base sm:text-xl font-black tracking-tight truncate">{sectionTitle}</h1>
             </div>
-            <h1 className="text-lg sm:text-xl font-black tracking-tight">{sectionTitle}</h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => setSpotlightOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold flex items-center gap-2 text-slate-300 btn-tactile"
+              className="p-2 sm:px-3.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold flex items-center gap-2 text-slate-300 btn-tactile"
             >
-              <Search className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">Buscar prenda o talla...</span>
+              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-cyan-400" />
+              <span className="hidden sm:inline">Buscar modelo o talla...</span>
               <kbd className="hidden lg:inline px-1.5 py-0.5 text-[10px] rounded bg-black/40 text-slate-400">Ctrl+K</kbd>
             </button>
 
@@ -2277,9 +2488,17 @@ function MainApp() {
                 setVCuentaId(cuentas[0]?.id || '');
                 setVFecha(todayISO);
               }}
-              className="md:hidden px-3 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs flex items-center gap-1 btn-tactile"
+              className="md:hidden px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs flex items-center gap-1 shadow btn-tactile"
             >
               <Zap className="w-3.5 h-3.5" /> Venta
+            </button>
+
+            <button
+              onClick={() => setCalcOpen(true)}
+              className="md:hidden p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile"
+              title="Calculadora ROI"
+            >
+              <Calculator className="w-4 h-4 text-violet-300" />
             </button>
 
             <button onClick={() => setAlertsOpen(!alertsOpen)} className="relative p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile">
@@ -2294,7 +2513,7 @@ function MainApp() {
         </header>
 
         {alertsOpen && (
-          <div className={`${panel} max-w-md ml-auto mr-6 mt-2 p-4 space-y-2 z-40 animate-modal`}>
+          <div className={`${panel} mx-3 sm:ml-auto sm:mr-6 mt-2 sm:max-w-md p-4 space-y-2 z-40 animate-view`}>
             <div className="flex justify-between items-center">
               <span className="font-black text-xs uppercase text-cyan-400">Centro de Alertas ({alertas.length})</span>
               <button onClick={() => setAlertsOpen(false)}><X className="w-4 h-4" /></button>
@@ -2307,23 +2526,23 @@ function MainApp() {
           </div>
         )}
 
-        <main className="p-4 sm:p-6 space-y-5 max-w-[1440px] w-full mx-auto">
+        <main className="p-3 sm:p-6 space-y-4 sm:space-y-5 max-w-[1440px] w-full mx-auto">
           {viewSkeleton ? (
             <WorkspaceSkeleton />
           ) : activeTab === 'lotes' ? (
             !selectedLote ? (
               // =======================================================
-              // VISTA GENERAL DE MIS LOTES (CON CONTADORES ANIMADOS)
+              // VISTA GENERAL DE MIS LOTES
               // =======================================================
-              <div key="lotes-root" className="space-y-5 animate-view">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                  <div className={`${panel} p-5 border-t-2 border-t-amber-400 animate-cascade`} style={{ animationDelay: '0ms' }}>
-                    <div className="text-xs font-black uppercase text-amber-300 mb-3">1. Mi Inversión y Break-Even</div>
-                    <table className="w-full text-sm">
+              <div key="lotes-root" className="space-y-4 sm:space-y-5 animate-view">
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-4">
+                  <div className={`${panel} p-4 sm:p-5 border-t-2 border-t-amber-400 animate-cascade`} style={{ animationDelay: '0ms' }}>
+                    <div className="text-xs font-black uppercase text-amber-300 mb-2.5">1. Mi Inversión y Break-Even</div>
+                    <table className="w-full text-xs sm:text-sm">
                       <tbody className="divide-y divide-white/10">
                         <tr>
                           <td className="py-2 text-slate-400">Total Invertido</td>
-                          <td className="py-2 text-right font-black text-base"><AnimatedCurrency value={resumenSocio.invertido} /></td>
+                          <td className="py-2 text-right font-black text-sm sm:text-base"><AnimatedCurrency value={resumenSocio.invertido} /></td>
                         </tr>
                         <tr>
                           <td className="py-2 text-slate-400">Extras a Inversión</td>
@@ -2345,17 +2564,17 @@ function MainApp() {
                     </table>
                   </div>
 
-                  <div className={`${panel} p-5 border-t-2 border-t-cyan-400 animate-cascade`} style={{ animationDelay: '60ms' }}>
-                    <div className="text-xs font-black uppercase text-cyan-300 mb-3">2. Recolección y Beneficio</div>
-                    <table className="w-full text-sm">
+                  <div className={`${panel} p-4 sm:p-5 border-t-2 border-t-cyan-400 animate-cascade`} style={{ animationDelay: '60ms' }}>
+                    <div className="text-xs font-black uppercase text-cyan-300 mb-2.5">2. Recolección y Beneficio</div>
+                    <table className="w-full text-xs sm:text-sm">
                       <tbody className="divide-y divide-white/10">
                         <tr>
                           <td className="py-2 text-slate-400">Total Sacado (Ventas)</td>
-                          <td className="py-2 text-right font-black text-base text-cyan-300"><AnimatedCurrency value={resumenSocio.recolectado} /></td>
+                          <td className="py-2 text-right font-black text-sm sm:text-base text-cyan-300"><AnimatedCurrency value={resumenSocio.recolectado} /></td>
                         </tr>
                         <tr>
                           <td className="py-2 text-slate-400">Beneficio Limpio</td>
-                          <td className={`py-2 text-right font-black text-base ${resumenSocio.limpio >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          <td className={`py-2 text-right font-black text-sm sm:text-base ${resumenSocio.limpio >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                             <AnimatedCurrency value={resumenSocio.limpio} />
                           </td>
                         </tr>
@@ -2367,9 +2586,9 @@ function MainApp() {
                     </table>
                   </div>
 
-                  <div className={`${panel} p-5 border-t-2 border-t-fuchsia-400 animate-cascade`} style={{ animationDelay: '120ms' }}>
-                    <div className="text-xs font-black uppercase text-fuchsia-300 mb-3">3. 💳 Mi Saldo Disponible</div>
-                    <table className="w-full text-sm">
+                  <div className={`${panel} p-4 sm:p-5 border-t-2 border-t-fuchsia-400 animate-cascade`} style={{ animationDelay: '120ms' }}>
+                    <div className="text-xs font-black uppercase text-fuchsia-300 mb-2.5">3. 💳 Mi Saldo Disponible</div>
+                    <table className="w-full text-xs sm:text-sm">
                       <tbody className="divide-y divide-white/10">
                         <tr>
                           <td className="py-2 text-slate-400">Total Sacado con Zapas</td>
@@ -2381,7 +2600,7 @@ function MainApp() {
                         </tr>
                         <tr>
                           <td className="py-2 font-black text-white">SALDO ACTUAL</td>
-                          <td className="py-2 text-right font-black text-lg text-fuchsia-300"><AnimatedCurrency value={resumenSocio.saldoTotal} /></td>
+                          <td className="py-2 text-right font-black text-base sm:text-lg text-fuchsia-300"><AnimatedCurrency value={resumenSocio.saldoTotal} /></td>
                         </tr>
                       </tbody>
                     </table>
@@ -2401,7 +2620,7 @@ function MainApp() {
                             updateDoc(doc(db, 'lotes', lh.id), { propietario: currentUser, creadoPor: currentUser });
                             notify(`Lote "${lh.nombre}" asignado a tu perfil`);
                           }}
-                          className="px-3 py-1 rounded-xl bg-amber-500 text-slate-950 font-black text-xs btn-tactile"
+                          className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs btn-tactile"
                         >
                           Asignarme "{lh.nombre}"
                         </button>
@@ -2428,7 +2647,7 @@ function MainApp() {
                               notify(`Gasto vinculado a ${lObj.nombre}`);
                             }
                           }}
-                          className="bg-[#0d1326] border border-violet-400/40 rounded-lg px-2.5 py-1 text-xs font-bold"
+                          className="bg-[#0d1326] border border-violet-400/40 rounded-lg px-2.5 py-1.5 text-xs font-bold"
                         >
                           <option value="" disabled>Asignar a lote...</option>
                           {lotes.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
@@ -2438,12 +2657,12 @@ function MainApp() {
                   </div>
                 )}
 
-                <div className={`${panel} p-3.5 flex flex-col md:flex-row items-center justify-between gap-3`}>
-                  <div className="flex bg-black/30 p-1 rounded-xl border border-white/5">
-                    <button onClick={() => setLoteSubTab('activos')} className={`px-4 py-1.5 rounded-lg text-xs font-bold btn-tactile ${loteSubTab === 'activos' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}>
+                <div className={`${panel} p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3`}>
+                  <div className="grid grid-cols-2 md:flex bg-black/30 p-1 rounded-xl border border-white/5">
+                    <button onClick={() => setLoteSubTab('activos')} className={`py-2 md:py-1.5 px-4 rounded-lg text-xs font-bold btn-tactile ${loteSubTab === 'activos' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}>
                       Activos ({misLotes.filter((l) => !l.archivado).length})
                     </button>
-                    <button onClick={() => setLoteSubTab('archivados')} className={`px-4 py-1.5 rounded-lg text-xs font-bold btn-tactile ${loteSubTab === 'archivados' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}>
+                    <button onClick={() => setLoteSubTab('archivados')} className={`py-2 md:py-1.5 px-4 rounded-lg text-xs font-bold btn-tactile ${loteSubTab === 'archivados' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}>
                       Archivados ({misLotes.filter((l) => l.archivado).length})
                     </button>
                   </div>
@@ -2453,10 +2672,10 @@ function MainApp() {
                       placeholder="Nombre del nuevo lote..."
                       value={nuevoLoteNombre}
                       onChange={(e) => setNuevoLoteNombre(e.target.value)}
-                      className="flex-1 md:w-72 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-indigo-400"
+                      className="flex-1 md:w-72 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 md:py-2 text-xs outline-none focus:border-indigo-400"
                     />
-                    <button type="submit" disabled={busyAction} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-1.5 btn-tactile">
-                      <Plus className="w-4 h-4" /> {busyAction ? 'Creando...' : 'Nuevo Lote'}
+                    <button type="submit" disabled={busyAction} className="px-4 py-2.5 md:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-1.5 shrink-0 btn-tactile">
+                      <Plus className="w-4 h-4" /> {busyAction ? '...' : 'Crear'}
                     </button>
                   </form>
                 </div>
@@ -2471,12 +2690,12 @@ function MainApp() {
                         <div
                           key={l.id}
                           onClick={() => navigateWithTransition('lotes', l.id)}
-                          className={`${panel} p-5 cursor-pointer hover:border-indigo-500/60 space-y-4 animate-cascade`}
+                          className={`${panel} p-4 sm:p-5 cursor-pointer active:scale-[0.99] hover:border-indigo-500/60 space-y-4 animate-cascade`}
                           style={{ animationDelay: `${idx * 55}ms` }}
                         >
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <div className="flex items-center gap-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
                                   [{String(l.creadoPor || l.propietario || 'M')[0].toUpperCase()}] {l.creadoPor || l.propietario}
                                 </span>
@@ -2484,29 +2703,29 @@ function MainApp() {
                                   💳 Saldo: {fmt(m.saldoActual)}
                                 </span>
                               </div>
-                              <h3 className="text-lg font-black mt-2">{l.nombre}</h3>
+                              <h3 className="text-lg font-black mt-2 truncate">{l.nombre}</h3>
                             </div>
-                            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${superado ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
-                              {superado ? '🔥 AMORTIZADO' : '⏳ EN CURSO'}
+                            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 ${superado ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
+                              {superado ? '🔥 OK' : '⏳ CURSO'}
                             </span>
                           </div>
 
                           <div className="grid grid-cols-4 gap-1.5 text-center">
                             <div className="p-2 rounded-xl bg-black/25">
                               <div className="text-[9px] text-slate-400 uppercase font-bold">Inv.</div>
-                              <div className="font-black text-xs mt-0.5">{fmt(m.invertidoTotal)}</div>
+                              <div className="font-black text-[11px] sm:text-xs mt-0.5">{fmt(m.invertidoTotal)}</div>
                             </div>
                             <div className="p-2 rounded-xl bg-cyan-500/10">
                               <div className="text-[9px] text-cyan-300 uppercase font-bold">Sacado</div>
-                              <div className="font-black text-xs text-cyan-300 mt-0.5">{fmt(m.recolectado)}</div>
+                              <div className="font-black text-[11px] sm:text-xs text-cyan-300 mt-0.5">{fmt(m.recolectado)}</div>
                             </div>
                             <div className="p-2 rounded-xl bg-emerald-500/10">
                               <div className="text-[9px] text-emerald-300 uppercase font-bold">Limpio</div>
-                              <div className="font-black text-xs text-emerald-400 mt-0.5">{fmt(m.limpioReal)}</div>
+                              <div className="font-black text-[11px] sm:text-xs text-emerald-400 mt-0.5">{fmt(m.limpioReal)}</div>
                             </div>
                             <div className="p-2 rounded-xl bg-fuchsia-500/10">
                               <div className="text-[9px] text-fuchsia-300 uppercase font-bold">Saldo</div>
-                              <div className="font-black text-xs text-fuchsia-300 mt-0.5">{fmt(m.saldoActual)}</div>
+                              <div className="font-black text-[11px] sm:text-xs text-fuchsia-300 mt-0.5">{fmt(m.saldoActual)}</div>
                             </div>
                           </div>
 
@@ -2529,7 +2748,7 @@ function MainApp() {
               </div>
             ) : (
               // =======================================================
-              // INTERIOR DEL LOTE CON ANIMACIONES Y LAS 3 TABLAS
+              // INTERIOR DEL LOTE (TARJETAS TÁCTILES EN MÓVIL + TABLA EN PC)
               // =======================================================
               (() => {
                 const m = calcularMetricasLote(selectedLote);
@@ -2554,102 +2773,104 @@ function MainApp() {
                 });
 
                 return (
-                  <div key={`lote-${selectedLote.id}`} className="space-y-5 animate-view">
-                    <div className={`${panel} px-5 py-3.5 flex flex-wrap items-center justify-between gap-3`}>
-                      <div className="flex flex-wrap items-center gap-3">
-                        <button onClick={() => navigateWithTransition('lotes', null)} className="px-3.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center gap-1.5 btn-tactile">
+                  <div key={`lote-${selectedLote.id}`} className="space-y-4 sm:space-y-5 animate-view">
+                    {/* CABECERA DEL LOTE ADAPTADA A MÓVIL */}
+                    <div className={`${panel} p-4 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
+                      <div className="flex items-center justify-between sm:justify-start gap-2.5">
+                        <button onClick={() => navigateWithTransition('lotes', null)} className="px-3.5 py-2 sm:py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center gap-1.5 btn-tactile shrink-0">
                           <ArrowLeft className="w-4 h-4" /> Volver
                         </button>
                         {renamingLote ? (
-                          <div className="flex items-center gap-2">
-                            <input value={tempLoteName} onChange={(e) => setTempLoteName(e.target.value)} className="bg-black/40 border border-cyan-400 rounded-lg px-3 py-1 text-base font-black" />
+                          <div className="flex items-center gap-2 flex-1">
+                            <input value={tempLoteName} onChange={(e) => setTempLoteName(e.target.value)} className="w-full bg-black/40 border border-cyan-400 rounded-lg px-3 py-1.5 text-sm font-black" />
                             <button
                               onClick={async () => {
                                 if (tempLoteName.trim()) {
                                   await updateDoc(doc(db, 'lotes', selectedLote.id), { nombre: tempLoteName.trim() });
-                                  notify('Nombre del lote actualizado');
+                                  notify('Nombre actualizado');
                                 }
                                 setRenamingLote(false);
                               }}
-                              className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs btn-tactile"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs btn-tactile"
                             >
                               OK
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center gap-2">
-                            <h2 className="text-lg sm:text-xl font-black">{selectedLote.nombre}</h2>
-                            <button onClick={() => setRenamingLote(true)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"><Edit3 className="w-3.5 h-3.5 text-slate-400" /></button>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <h2 className="text-base sm:text-xl font-black truncate">{selectedLote.nombre}</h2>
+                            <button onClick={() => setRenamingLote(true)} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile shrink-0"><Edit3 className="w-3.5 h-3.5 text-slate-400" /></button>
                           </div>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-2 bg-black/30 px-3 py-1.5 rounded-xl border border-white/10">
-                          <span className="text-xs text-slate-400">Envío Prov (€):</span>
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+                        <div className="flex items-center gap-1.5 bg-black/30 px-3 py-1.5 rounded-xl border border-white/10">
+                          <span className="text-[11px] text-slate-400">Envío €:</span>
                           <input
                             type="number"
                             step="0.01"
                             value={envioProvInput}
                             onChange={(e) => setEnvioProvInput(e.target.value)}
-                            className="w-16 bg-black/40 border border-white/10 rounded-lg px-2 py-1 font-black text-xs text-center"
+                            className="w-14 bg-black/40 border border-white/10 rounded-lg px-1.5 py-1 font-black text-xs text-center"
                           />
                           <button
                             onClick={() => {
                               updateDoc(doc(db, 'lotes', selectedLote.id), { gastoEnvioProveedor: Number(envioProvInput) || 0 });
-                              notify('Gasto de envío guardado');
+                              notify('Envío guardado');
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs btn-tactile"
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold text-xs btn-tactile"
                           >
-                            Guardar
+                            OK
                           </button>
                         </div>
 
-                        <select
-                          value={selectedLote.propietario || currentUser}
-                          onChange={(e) => {
-                            updateDoc(doc(db, 'lotes', selectedLote.id), { propietario: e.target.value });
-                            notify(`Propietario cambiado a ${e.target.value}`);
-                          }}
-                          className="bg-[#0d1326] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-bold"
-                        >
-                          <option value="miguel">Socio: Miguel</option>
-                          <option value="esteban">Socio: Esteban</option>
-                        </select>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={selectedLote.propietario || currentUser}
+                            onChange={(e) => {
+                              updateDoc(doc(db, 'lotes', selectedLote.id), { propietario: e.target.value });
+                              notify(`Socio: ${e.target.value}`);
+                            }}
+                            className="bg-[#0d1326] border border-white/15 rounded-xl px-2.5 py-2 text-xs font-bold"
+                          >
+                            <option value="miguel">Miguel</option>
+                            <option value="esteban">Esteban</option>
+                          </select>
 
-                        <button
-                          onClick={() => {
-                            updateDoc(doc(db, 'lotes', selectedLote.id), { archivado: !selectedLote.archivado });
-                            notify(selectedLote.archivado ? 'Lote reactivado' : 'Lote archivado');
-                          }}
-                          className="p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile"
-                        >
-                          <Archive className="w-4 h-4 text-slate-300" />
-                        </button>
+                          <button
+                            onClick={() => {
+                              updateDoc(doc(db, 'lotes', selectedLote.id), { archivado: !selectedLote.archivado });
+                              notify(selectedLote.archivado ? 'Lote reactivado' : 'Lote archivado');
+                            }}
+                            className="p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile"
+                          >
+                            <Archive className="w-4 h-4 text-slate-300" />
+                          </button>
 
-                        <button
-                          onClick={async () => {
-                            if (!window.confirm(`¿Eliminar lote "${selectedLote.nombre}"?`)) return;
-                            await deleteDoc(doc(db, 'lotes', selectedLote.id));
-                            notify('Lote eliminado', 'info');
-                            navigateWithTransition('lotes', null);
-                          }}
-                          className="p-2 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-400/25 btn-tactile"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <button
+                            onClick={async () => {
+                              if (!window.confirm(`¿Eliminar lote "${selectedLote.nombre}"?`)) return;
+                              await deleteDoc(doc(db, 'lotes', selectedLote.id));
+                              notify('Lote eliminado', 'info');
+                              navigateWithTransition('lotes', null);
+                            }}
+                            className="p-2 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-400/25 btn-tactile"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
 
-                    {/* LOS 3 PANELES TABULARES ANIMADOS DEL LOTE */}
-                    <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-                      {/* 1. INVERSIÓN Y BREAK-EVEN */}
+                    {/* LOS 3 CUADROS FINANCIEROS DEL LOTE */}
+                    <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5 sm:gap-4">
                       <div className={`${panel} overflow-hidden border-t-2 ${superado ? 'border-t-emerald-400' : 'border-t-amber-400'} animate-cascade`} style={{ animationDelay: '0ms' }}>
                         <div className="px-4 py-3 bg-white/[0.02] border-b border-white/10 flex justify-between items-center">
                           <span className="text-xs font-black uppercase text-amber-300">1. Inversión y Break-Even</span>
                           <span className="text-xs font-black text-cyan-300">{m.breakEvenPct.toFixed(1)}%</span>
                         </div>
-                        <table className="w-full text-sm">
+                        <table className="w-full text-xs sm:text-sm">
                           <tbody className="divide-y divide-white/10">
                             <tr>
                               <td className="py-2.5 px-4 text-slate-400">Prendas + Envío</td>
@@ -2661,7 +2882,7 @@ function MainApp() {
                             </tr>
                             <tr>
                               <td className="py-2.5 px-4 font-black">Total Invertido</td>
-                              <td className="py-2.5 px-4 text-right font-black text-base"><AnimatedCurrency value={m.invertidoTotal} /></td>
+                              <td className="py-2.5 px-4 text-right font-black text-sm sm:text-base"><AnimatedCurrency value={m.invertidoTotal} /></td>
                             </tr>
                             <tr>
                               <td className="py-2.5 px-4 text-slate-400 font-bold">Queda Break-Even</td>
@@ -2687,17 +2908,16 @@ function MainApp() {
                         </table>
                       </div>
 
-                      {/* 2. RECOLECCIÓN Y BENEFICIO */}
                       <div className={`${panel} overflow-hidden border-t-2 border-t-cyan-400 animate-cascade`} style={{ animationDelay: '60ms' }}>
                         <div className="px-4 py-3 bg-white/[0.02] border-b border-white/10 flex justify-between items-center">
                           <span className="text-xs font-black uppercase text-cyan-300">2. Recolección y Beneficio</span>
                           <span className="text-xs font-black text-cyan-300">ROI: {m.roi.toFixed(1)}%</span>
                         </div>
-                        <table className="w-full text-sm">
+                        <table className="w-full text-xs sm:text-sm">
                           <tbody className="divide-y divide-white/10">
                             <tr>
                               <td className="py-2.5 px-4 text-slate-400">Total Recolectado ({m.udsVendidas}/{m.udsCompradas})</td>
-                              <td className="py-2.5 px-4 text-right font-black text-base text-cyan-300"><AnimatedCurrency value={m.recolectado} /></td>
+                              <td className="py-2.5 px-4 text-right font-black text-sm sm:text-base text-cyan-300"><AnimatedCurrency value={m.recolectado} /></td>
                             </tr>
                             <tr>
                               <td className="py-2.5 px-4 text-slate-400">Total Invertido Restado</td>
@@ -2705,7 +2925,7 @@ function MainApp() {
                             </tr>
                             <tr>
                               <td className="py-2.5 px-4 font-black">Beneficio Obtenido</td>
-                              <td className={`py-2.5 px-4 text-right font-black text-base ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                              <td className={`py-2.5 px-4 text-right font-black text-sm sm:text-base ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                                 <AnimatedCurrency value={m.limpioReal} />
                               </td>
                             </tr>
@@ -2717,14 +2937,13 @@ function MainApp() {
                         </table>
                       </div>
 
-                      {/* 3. CUADRO DE SALDO */}
                       <div className={`${panel} overflow-hidden border-t-2 border-t-fuchsia-400 flex flex-col justify-between animate-cascade`} style={{ animationDelay: '120ms' }}>
                         <div>
                           <div className="px-4 py-3 bg-fuchsia-500/10 border-b border-fuchsia-400/20 flex justify-between items-center">
                             <span className="text-xs font-black uppercase text-fuchsia-300">💳 3. SALDO DEL LOTE</span>
                             <span className="px-2 py-0.5 rounded text-[10px] font-black bg-fuchsia-500/20 text-fuchsia-200">Liquidez Real</span>
                           </div>
-                          <table className="w-full text-sm">
+                          <table className="w-full text-xs sm:text-sm">
                             <tbody className="divide-y divide-white/10">
                               <tr>
                                 <td className="py-2.5 px-4 text-slate-400">Total Sacado con Zapatillas</td>
@@ -2736,15 +2955,15 @@ function MainApp() {
                               </tr>
                               <tr className="bg-fuchsia-500/10">
                                 <td className="py-3.5 px-4 font-black text-white">SALDO DISPONIBLE</td>
-                                <td className={`py-3.5 px-4 text-right font-black text-xl ${m.saldoActual >= 0 ? 'text-fuchsia-300' : 'text-rose-400'}`}>
+                                <td className={`py-3.5 px-4 text-right font-black text-lg sm:text-xl ${m.saldoActual >= 0 ? 'text-fuchsia-300' : 'text-rose-400'}`}>
                                   <AnimatedCurrency value={m.saldoActual} />
                                 </td>
                               </tr>
                             </tbody>
                           </table>
                         </div>
-                        <div className="px-4 py-2.5 bg-black/25 border-t border-white/10 flex justify-between items-center">
-                          <span className="text-[11px] text-slate-400">¿Compra rápida usando tu saldo?</span>
+                        <div className="px-4 py-2.5 bg-black/25 border-t border-white/10 flex justify-between items-center gap-2">
+                          <span className="text-[11px] text-slate-400">¿Gasto rápido con tu saldo?</span>
                           <button
                             type="button"
                             onClick={() => {
@@ -2753,7 +2972,7 @@ function MainApp() {
                               if (!exConcepto) setExConcepto('Compra rápida');
                               document.getElementById('gastos-extra-box')?.scrollIntoView({ behavior: 'smooth' });
                             }}
-                            className="px-3 py-1 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-black btn-tactile"
+                            className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-black shrink-0 btn-tactile"
                           >
                             - Restar al Saldo
                           </button>
@@ -2762,10 +2981,10 @@ function MainApp() {
                     </div>
 
                     {/* MÓDULO DE GASTOS EXTRA (ELEGIR A INVERSIÓN VS AL SALDO) */}
-                    <div id="gastos-extra-box" className={`${panel} p-5 space-y-3`}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div id="gastos-extra-box" className={`${panel} p-4 sm:p-5 space-y-3`}>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <h3 className="text-xs font-black uppercase tracking-wider text-violet-300 flex items-center gap-2">
-                          <Sparkles className="w-4 h-4" /> Gastos Extra del Lote (Elige Destino: Total Invertido o Saldo)
+                          <Sparkles className="w-4 h-4 shrink-0" /> Gastos Extra (A Inversión o al Saldo)
                         </h3>
                         <div className="flex flex-wrap gap-1.5">
                           {CATS_EXTRA_LOTE.map((c) => (
@@ -2786,29 +3005,29 @@ function MainApp() {
                       </div>
 
                       <form onSubmit={guardarGastoExtraLote} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-                        <div className="lg:col-span-3 flex bg-black/40 p-1 rounded-xl border border-white/10">
+                        <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-2 bg-black/40 p-1 rounded-xl border border-white/10">
                           <button
                             type="button"
                             onClick={() => setExDestino('inversion')}
-                            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-black btn-tactile ${exDestino === 'inversion' ? 'bg-violet-600 text-white shadow' : 'text-slate-400'}`}
+                            className={`py-2 sm:py-1.5 px-2 rounded-lg text-xs font-black btn-tactile ${exDestino === 'inversion' ? 'bg-violet-600 text-white shadow' : 'text-slate-400'}`}
                           >
                             📈 A Inversión
                           </button>
                           <button
                             type="button"
                             onClick={() => setExDestino('saldo')}
-                            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-black btn-tactile ${exDestino === 'saldo' ? 'bg-fuchsia-600 text-white shadow' : 'text-slate-400'}`}
+                            className={`py-2 sm:py-1.5 px-2 rounded-lg text-xs font-black btn-tactile ${exDestino === 'saldo' ? 'bg-fuchsia-600 text-white shadow' : 'text-slate-400'}`}
                           >
                             💳 Al Saldo
                           </button>
                         </div>
 
                         <input
-                          placeholder={exDestino === 'saldo' ? 'Concepto compra rápida con dinero del saldo...' : 'Concepto gasto inversión (ej: Destacar)...'}
+                          placeholder={exDestino === 'saldo' ? 'Concepto compra con saldo...' : 'Concepto gasto inversión (ej: Destacar)...'}
                           value={exConcepto}
                           onChange={(e) => setExConcepto(e.target.value)}
                           required
-                          className="lg:col-span-4 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2 text-xs outline-none focus:border-violet-400"
+                          className="sm:col-span-2 lg:col-span-4 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 sm:py-2 text-xs outline-none focus:border-violet-400"
                         />
                         <input
                           type="number"
@@ -2817,37 +3036,36 @@ function MainApp() {
                           value={exImporte}
                           onChange={(e) => setExImporte(e.target.value)}
                           required
-                          className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs font-bold"
+                          className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs font-bold"
                         />
                         <input
                           type="date"
                           value={exFecha}
                           onChange={(e) => setExFecha(e.target.value)}
-                          className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs"
+                          className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs"
                         />
                         <button
                           type="submit"
                           disabled={busyAction}
-                          className={`lg:col-span-1 py-2 px-3 rounded-xl text-white font-black text-xs btn-tactile ${exDestino === 'saldo' ? 'bg-fuchsia-600 hover:bg-fuchsia-500' : 'bg-violet-600 hover:bg-violet-500'}`}
+                          className={`sm:col-span-2 lg:col-span-1 py-2.5 sm:py-2 px-3 rounded-xl text-white font-black text-xs btn-tactile ${exDestino === 'saldo' ? 'bg-fuchsia-600 hover:bg-fuchsia-500' : 'bg-violet-600 hover:bg-violet-500'}`}
                         >
-                          {editingExtraId ? 'OK' : '+ Añadir'}
+                          {editingExtraId ? 'Guardar' : '+ Añadir'}
                         </button>
                       </form>
 
                       {m.gastosLoteLista.length > 0 && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 max-h-48 overflow-y-auto pr-1">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 max-h-52 overflow-y-auto pr-1">
                           {m.gastosLoteLista.map((gd) => {
                             const esSaldo = gd.destino === 'saldo';
                             return (
-                              <div key={gd.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/25 border border-white/5 hover:border-white/15 transition text-xs">
+                              <div key={gd.id} className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-black/25 border border-white/5 text-xs">
                                 <div className="flex items-center gap-2 min-w-0">
                                   <button
                                     type="button"
                                     onClick={() => cambiarDestinoRapido(gd)}
-                                    className={`px-2 py-0.5 rounded font-black border shrink-0 text-[10px] btn-tactile ${
+                                    className={`px-2 py-1 rounded-lg font-black border shrink-0 text-[10px] btn-tactile ${
                                       esSaldo ? 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-400/40' : 'bg-violet-500/20 text-violet-300 border-violet-400/40'
                                     }`}
-                                    title="Clic para mover entre Inversión y Saldo"
                                   >
                                     {esSaldo ? '💳 Saldo' : '📈 Inversión'}
                                   </button>
@@ -2864,8 +3082,9 @@ function MainApp() {
                                       setExDestino(gd.destino || 'inversion');
                                       setExFecha((gd.fecha || todayISO).slice(0, 10));
                                     }}
+                                    className="p-1"
                                   >
-                                    <Edit3 className="w-3.5 h-3.5 text-cyan-300" />
+                                    <Edit3 className="w-4 h-4 text-cyan-300" />
                                   </button>
                                   <button
                                     type="button"
@@ -2875,8 +3094,9 @@ function MainApp() {
                                         notify('Gasto eliminado', 'info');
                                       }
                                     }}
+                                    className="p-1"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                                    <Trash2 className="w-4 h-4 text-rose-400" />
                                   </button>
                                 </div>
                               </div>
@@ -2886,159 +3106,286 @@ function MainApp() {
                       )}
                     </div>
 
-                    {/* ALTA DE STOCK */}
-                    <form onSubmit={crearProducto} className={`${panel} p-5 space-y-3`}>
+                    {/* ALTA DE STOCK ADAPTADA A MÓVIL */}
+                    <form onSubmit={crearProducto} className={`${panel} p-4 sm:p-5 space-y-3`}>
                       <div className="flex justify-between items-center">
                         <span className="text-xs font-black uppercase tracking-wider text-indigo-300">+ Alta de Stock en Lote</span>
-                        <button type="button" onClick={() => setShowPlantillaFields(!showPlantillaFields)} className="px-3 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-bold btn-tactile">
+                        <button type="button" onClick={() => setShowPlantillaFields(!showPlantillaFields)} className="px-3 py-1.5 rounded-lg bg-white/5 text-xs font-bold btn-tactile">
                           + Plantilla Vinted
                         </button>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-                        <label className="lg:col-span-2 px-3 py-2 rounded-xl bg-black/35 border border-white/15 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:border-indigo-400 transition">
-                          <Upload className="w-3.5 h-3.5 text-indigo-300" /> {pFoto ? 'Foto Lista ✓' : 'Subir Foto'}
+                      <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+                        <label className="col-span-2 lg:col-span-2 px-3 py-2.5 sm:py-2 rounded-xl bg-black/35 border border-white/15 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                          <Upload className="w-4 h-4 text-indigo-300" /> {pFoto ? 'Foto Lista ✓' : 'Subir Foto'}
                           <input type="file" accept="image/*" className="hidden" onChange={async (e) => { if (e.target.files?.[0]) setPFoto(await compressImg(e.target.files[0])); }} />
                         </label>
-                        <input placeholder="Modelo (ej. Nike Vomero 5)" value={pNombre} onChange={(e) => setPNombre(e.target.value)} required className="lg:col-span-3 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2 text-xs" />
-                        <input placeholder="Tallas (ej. 41:2, 42:3)" value={pTallas} onChange={(e) => setPTallas(e.target.value)} className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2 text-xs" />
-                        <input type="number" min="1" placeholder="Uds" value={pUds} onChange={(e) => setPUds(e.target.value)} className="lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-2.5 py-2 text-xs text-center" />
-                        <input type="number" step="0.01" placeholder="Compra €" value={pCoste} onChange={(e) => setPCoste(e.target.value)} required className="lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-2.5 py-2 text-xs" />
-                        <input type="number" step="0.01" placeholder="Venta €" value={pVentaObj} onChange={(e) => setPVentaObj(e.target.value)} required className="lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-2.5 py-2 text-xs" />
-                        <button type="submit" disabled={busyAction} className="lg:col-span-2 py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs btn-tactile">
+                        <input placeholder="Modelo (ej. Nike Vomero 5)" value={pNombre} onChange={(e) => setPNombre(e.target.value)} required className="col-span-2 lg:col-span-3 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 sm:py-2 text-xs" />
+                        <input placeholder="Tallas (ej. 41:2, 42:3)" value={pTallas} onChange={(e) => setPTallas(e.target.value)} className="col-span-1 lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs" />
+                        <input type="number" min="1" placeholder="Uds" value={pUds} onChange={(e) => setPUds(e.target.value)} className="col-span-1 lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-2.5 py-2.5 sm:py-2 text-xs text-center" />
+                        <input type="number" step="0.01" placeholder="Compra €" value={pCoste} onChange={(e) => setPCoste(e.target.value)} required className="col-span-1 lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs" />
+                        <input type="number" step="0.01" placeholder="Venta €" value={pVentaObj} onChange={(e) => setPVentaObj(e.target.value)} required className="col-span-1 lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs" />
+                        <button type="submit" disabled={busyAction} className="col-span-2 lg:col-span-2 py-2.5 sm:py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs btn-tactile">
                           {busyAction ? 'Subiendo...' : '+ Añadir Stock'}
                         </button>
                       </div>
                       {showPlantillaFields && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 animate-view">
-                          <input placeholder="Título anuncio Vinted..." value={pTituloVinted} onChange={(e) => setPTituloVinted(e.target.value)} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2 text-xs" />
-                          <input placeholder="Descripción anuncio Vinted..." value={pDescVinted} onChange={(e) => setPDescVinted(e.target.value)} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2 text-xs" />
+                          <input placeholder="Título anuncio Vinted..." value={pTituloVinted} onChange={(e) => setPTituloVinted(e.target.value)} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
+                          <input placeholder="Descripción anuncio Vinted..." value={pDescVinted} onChange={(e) => setPDescVinted(e.target.value)} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
                         </div>
                       )}
                     </form>
 
-                    {/* INVENTARIO + HISTORIAL EN 2 COLUMNAS */}
-                    <div className="grid grid-cols-1 2xl:grid-cols-12 gap-5">
-                      <div className={`${panel} 2xl:col-span-8 p-5 space-y-3 overflow-x-auto`}>
+                    {/* INVENTARIO + HISTORIAL */}
+                    <div className="grid grid-cols-1 2xl:grid-cols-12 gap-4 sm:gap-5">
+                      <div className={`${panel} 2xl:col-span-8 p-4 sm:p-5 space-y-3.5`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2 flex-1">
                             <input
-                              placeholder="Filtrar modelo en este lote..."
+                              placeholder="Filtrar artículo..."
                               value={loteSearch}
                               onChange={(e) => setLoteSearch(e.target.value)}
-                              className="bg-black/35 border border-white/10 rounded-xl px-3.5 py-1.5 text-xs outline-none w-52 focus:border-cyan-400"
+                              className="bg-black/35 border border-white/10 rounded-xl px-3.5 py-2 sm:py-1.5 text-xs outline-none flex-1 sm:flex-initial sm:w-52 focus:border-cyan-400"
                             />
                             <button
                               type="button"
                               onClick={() => setOnlyStale(!onlyStale)}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 btn-tactile ${
+                              className={`px-3 py-2 sm:py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 btn-tactile ${
                                 onlyStale ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-black/25 text-slate-400 border-white/10'
                               }`}
                             >
-                              <Clock className="w-3.5 h-3.5" /> +12d Resubir ({staleCount})
+                              <Clock className="w-3.5 h-3.5" /> +12d ({staleCount})
                             </button>
                           </div>
-                          <span className="text-xs text-slate-400 font-bold">{filteredProds.length} referencias</span>
+                          <span className="text-xs text-slate-400 font-bold">{filteredProds.length} modelos</span>
                         </div>
 
-                        <table className="w-full text-xs text-left">
-                          <thead className="uppercase text-slate-400 border-b border-white/10">
-                            <tr>
-                              <th className="py-2.5 px-2">Artículo / Tallas</th>
-                              <th className="py-2.5 px-2">Coste</th>
-                              <th className="py-2.5 px-2">Obj.</th>
-                              <th className="py-2.5 px-2 text-center">Comp/Vend</th>
-                              <th className="py-2.5 px-2 text-center">Stock</th>
-                              <th className="py-2.5 px-2">Ingresado</th>
-                              <th className="py-2.5 px-2 text-right">Acciones</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-white/5">
-                            {filteredProds.map((p, idx) => {
-                              const comp = Number(p.unidadesCompradas) || 0;
-                              const st = ventasPorProd[p.id] || { uds: 0, ingresado: 0 };
-                              const stock = Math.max(0, comp - st.uds);
-                              const refDate = p.lastRelistAt || p.creadoEn;
-                              const diasSinMov = refDate ? Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000) : 0;
-                              const estancado = stock > 0 && diasSinMov >= 12;
+                        {/* =====================================================
+                            VISTA MÓVIL NATIVA: TARJETAS TÁCTILES DE ZAPATILLAS
+                        ====================================================== */}
+                        <div className="md:hidden space-y-3">
+                          {filteredProds.map((p, idx) => {
+                            const comp = Number(p.unidadesCompradas) || 0;
+                            const st = ventasPorProd[p.id] || { uds: 0, ingresado: 0 };
+                            const stock = Math.max(0, comp - st.uds);
+                            const refDate = p.lastRelistAt || p.creadoEn;
+                            const diasSinMov = refDate ? Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000) : 0;
+                            const estancado = stock > 0 && diasSinMov >= 12;
 
-                              return (
-                                <tr key={p.id} className="hover:bg-white/5 transition-colors animate-cascade" style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
-                                  <td className="py-3 px-2">
-                                    <div className="flex items-center gap-2.5">
-                                      {p.foto ? (
-                                        <img src={p.foto} alt="" className="w-10 h-10 rounded-xl object-cover border border-white/10 hover:scale-110 transition-transform" />
-                                      ) : (
-                                        <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-[10px] text-slate-500">IMG</div>
-                                      )}
-                                      <div>
-                                        <div className="font-black text-sm flex items-center gap-1.5">
-                                          {p.nombre}
-                                          {estancado && (
-                                            <button
-                                              onClick={() => {
-                                                updateDoc(doc(db, 'productos', p.id), { lastRelistAt: new Date().toISOString() });
-                                                notify(`Temporizador de "${p.nombre}" reiniciado`);
-                                              }}
-                                              className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black btn-tactile"
-                                              title="Clic para marcar como resubido hoy"
-                                            >
-                                              🕒 +{diasSinMov}d
-                                            </button>
-                                          )}
-                                        </div>
-                                        <div className="flex flex-wrap gap-1 mt-1">
-                                          {Object.entries(p.tallas || {}).map(([t, q]) => (
-                                            <button
-                                              key={t}
-                                              disabled={Number(q) <= 0}
-                                              onClick={() => abrirVenta(p, t)}
-                                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border btn-tactile ${
-                                                Number(q) > 0 ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30 hover:bg-cyan-500/25' : 'bg-white/5 text-slate-500 line-through'
-                                              }`}
-                                            >
-                                              {t}:{q}
-                                            </button>
-                                          ))}
-                                        </div>
+                            return (
+                              <div
+                                key={p.id}
+                                className="p-3.5 rounded-2xl bg-black/30 border border-white/10 space-y-3 animate-cascade"
+                                style={{ animationDelay: `${Math.min(idx * 35, 280)}ms` }}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    {p.foto ? (
+                                      <img src={p.foto} alt="" className="w-14 h-14 rounded-xl object-cover border border-white/15 shrink-0" />
+                                    ) : (
+                                      <div className="w-14 h-14 rounded-xl bg-white/5 flex items-center justify-center text-[10px] text-slate-500 shrink-0">IMG</div>
+                                    )}
+                                    <div className="min-w-0">
+                                      <div className="font-black text-sm leading-snug break-words">{p.nombre}</div>
+                                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                        <button
+                                          onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })}
+                                          className="text-[11px] font-bold text-slate-400 bg-white/5 px-2 py-0.5 rounded-md"
+                                        >
+                                          Comp: {comp} · Vend: {st.uds} ✏️
+                                        </button>
+                                        {estancado && (
+                                          <button
+                                            onClick={() => {
+                                              updateDoc(doc(db, 'productos', p.id), { lastRelistAt: new Date().toISOString() });
+                                              notify('Marcado como resubido hoy');
+                                            }}
+                                            className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[10px] font-black"
+                                          >
+                                            🕒 +{diasSinMov}d · Resubir
+                                          </button>
+                                        )}
                                       </div>
                                     </div>
-                                  </td>
-                                  <td className="py-3 px-2">{fmt(p.precioCompra)}</td>
-                                  <td className="py-3 px-2 font-bold">{fmt(p.precioVentaObjetivo)}</td>
-                                  <td className="py-3 px-2 text-center">
-                                    <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="font-black hover:text-cyan-300 transition">
-                                      {comp}/{st.uds} ✏️
+                                  </div>
+                                  <span className={`px-2.5 py-1 rounded-full text-xs font-black shrink-0 ${stock > 0 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-500/20 text-rose-400'}`}>
+                                    {stock > 0 ? `${stock} disp` : '0'}
+                                  </span>
+                                </div>
+
+                                {/* Chips de Tallas Grandes para el Pulgar */}
+                                {Object.keys(p.tallas || {}).length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {Object.entries(p.tallas).map(([t, q]) => (
+                                      <button
+                                        key={t}
+                                        disabled={Number(q) <= 0}
+                                        onClick={() => abrirVenta(p, t)}
+                                        className={`px-3 py-1.5 rounded-xl text-xs font-black border btn-tactile ${
+                                          Number(q) > 0
+                                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/35'
+                                            : 'bg-white/5 text-slate-600 border-white/5 line-through'
+                                        }`}
+                                      >
+                                        Talla {t}: {q}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Mini Resumen Económico de la Prenda */}
+                                <div className="grid grid-cols-3 gap-2 text-center bg-black/25 p-2 rounded-xl border border-white/5 text-xs">
+                                  <div>
+                                    <div className="text-[10px] text-slate-500">Coste</div>
+                                    <div className="font-bold">{fmt(p.precioCompra)}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-[10px] text-slate-500">Objetivo</div>
+                                    <div className="font-black text-white">{fmt(p.precioVentaObjetivo)}</div>
+                                  </div>
+                                  <div>
+                                    <div className="text-[10px] text-cyan-400">Ingresado</div>
+                                    <div className="font-black text-cyan-300">{fmt(st.ingresado)}</div>
+                                  </div>
+                                </div>
+
+                                {/* Botonera Táctil Móvil */}
+                                <div className="flex items-center gap-2 pt-0.5">
+                                  {stock > 0 ? (
+                                    <button
+                                      onClick={() => abrirVenta(p)}
+                                      className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs shadow btn-tactile"
+                                    >
+                                      ⚡ Vender
                                     </button>
-                                  </td>
-                                  <td className="py-3 px-2 text-center">
-                                    <span className={`px-2 py-0.5 rounded-full font-black ${stock > 0 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-500/20 text-rose-400'}`}>
-                                      {stock}
-                                    </span>
-                                  </td>
-                                  <td className="py-3 px-2 font-black text-cyan-400">{fmt(st.ingresado)}</td>
-                                  <td className="py-3 px-2">
-                                    <div className="flex items-center justify-end gap-1">
-                                      {stock > 0 ? (
-                                        <button onClick={() => abrirVenta(p)} className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black btn-tactile">
-                                          Vender
-                                        </button>
-                                      ) : (
-                                        <span className="px-2.5 py-1 rounded-lg bg-white/5 text-slate-500 font-bold">Agotado</span>
-                                      )}
-                                      <button onClick={() => setPlantillaModal(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Plantilla Vinted"><Copy className="w-3.5 h-3.5" /></button>
-                                      <button onClick={() => duplicarProducto(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Duplicar"><Plus className="w-3.5 h-3.5" /></button>
-                                      <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"><Edit3 className="w-3.5 h-3.5 text-cyan-300" /></button>
-                                      <button onClick={async () => { if (window.confirm(`¿Borrar "${p.nombre}"?`)) { await deleteDoc(doc(db, 'productos', p.id)); notify('Prenda eliminada', 'info'); } }} className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 btn-tactile"><Trash2 className="w-3.5 h-3.5 text-rose-400" /></button>
+                                  ) : (
+                                    <div className="flex-1 py-2.5 rounded-xl bg-white/5 text-slate-500 font-bold text-xs text-center">
+                                      Agotado
                                     </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
+                                  )}
+                                  <button onClick={() => setPlantillaModal(p)} className="p-2.5 rounded-xl bg-white/5 border border-white/10 btn-tactile" title="Plantilla"><Copy className="w-4 h-4" /></button>
+                                  <button onClick={() => duplicarProducto(p)} className="p-2.5 rounded-xl bg-white/5 border border-white/10 btn-tactile" title="Duplicar"><Plus className="w-4 h-4" /></button>
+                                  <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-400/25 btn-tactile"><Edit3 className="w-4 h-4 text-cyan-300" /></button>
+                                  <button
+                                    onClick={async () => {
+                                      if (window.confirm(`¿Borrar "${p.nombre}"?`)) {
+                                        await deleteDoc(doc(db, 'productos', p.id));
+                                        notify('Prenda eliminada', 'info');
+                                      }
+                                    }}
+                                    className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/25 btn-tactile"
+                                  >
+                                    <Trash2 className="w-4 h-4 text-rose-400" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* =====================================================
+                            VISTA ESCRITORIO: TABLA ERP COMPLETA DE 7 COLUMNAS
+                        ====================================================== */}
+                        <div className="hidden md:block overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="uppercase text-slate-400 border-b border-white/10">
+                              <tr>
+                                <th className="py-2.5 px-2">Artículo / Tallas</th>
+                                <th className="py-2.5 px-2">Coste</th>
+                                <th className="py-2.5 px-2">Obj.</th>
+                                <th className="py-2.5 px-2 text-center">Comp/Vend</th>
+                                <th className="py-2.5 px-2 text-center">Stock</th>
+                                <th className="py-2.5 px-2">Ingresado</th>
+                                <th className="py-2.5 px-2 text-right">Acciones</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5">
+                              {filteredProds.map((p, idx) => {
+                                const comp = Number(p.unidadesCompradas) || 0;
+                                const st = ventasPorProd[p.id] || { uds: 0, ingresado: 0 };
+                                const stock = Math.max(0, comp - st.uds);
+                                const refDate = p.lastRelistAt || p.creadoEn;
+                                const diasSinMov = refDate ? Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000) : 0;
+                                const estancado = stock > 0 && diasSinMov >= 12;
+
+                                return (
+                                  <tr key={p.id} className="hover:bg-white/5 transition-colors animate-cascade" style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
+                                    <td className="py-3 px-2">
+                                      <div className="flex items-center gap-2.5">
+                                        {p.foto ? (
+                                          <img src={p.foto} alt="" className="w-10 h-10 rounded-xl object-cover border border-white/10 hover:scale-110 transition-transform" />
+                                        ) : (
+                                          <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-[10px] text-slate-500">IMG</div>
+                                        )}
+                                        <div>
+                                          <div className="font-black text-sm flex items-center gap-1.5">
+                                            {p.nombre}
+                                            {estancado && (
+                                              <button
+                                                onClick={() => {
+                                                  updateDoc(doc(db, 'productos', p.id), { lastRelistAt: new Date().toISOString() });
+                                                  notify(`Temporizador de "${p.nombre}" reiniciado`);
+                                                }}
+                                                className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black btn-tactile"
+                                              >
+                                                🕒 +{diasSinMov}d
+                                              </button>
+                                            )}
+                                          </div>
+                                          <div className="flex flex-wrap gap-1 mt-1">
+                                            {Object.entries(p.tallas || {}).map(([t, q]) => (
+                                              <button
+                                                key={t}
+                                                disabled={Number(q) <= 0}
+                                                onClick={() => abrirVenta(p, t)}
+                                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border btn-tactile ${
+                                                  Number(q) > 0 ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30 hover:bg-cyan-500/25' : 'bg-white/5 text-slate-500 line-through'
+                                                }`}
+                                              >
+                                                {t}:{q}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                    <td className="py-3 px-2">{fmt(p.precioCompra)}</td>
+                                    <td className="py-3 px-2 font-bold">{fmt(p.precioVentaObjetivo)}</td>
+                                    <td className="py-3 px-2 text-center">
+                                      <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="font-black hover:text-cyan-300 transition">
+                                        {comp}/{st.uds} ✏️
+                                      </button>
+                                    </td>
+                                    <td className="py-3 px-2 text-center">
+                                      <span className={`px-2 py-0.5 rounded-full font-black ${stock > 0 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-500/20 text-rose-400'}`}>
+                                        {stock}
+                                      </span>
+                                    </td>
+                                    <td className="py-3 px-2 font-black text-cyan-400">{fmt(st.ingresado)}</td>
+                                    <td className="py-3 px-2">
+                                      <div className="flex items-center justify-end gap-1">
+                                        {stock > 0 ? (
+                                          <button onClick={() => abrirVenta(p)} className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black btn-tactile">
+                                            Vender
+                                          </button>
+                                        ) : (
+                                          <span className="px-2.5 py-1 rounded-lg bg-white/5 text-slate-500 font-bold">Agotado</span>
+                                        )}
+                                        <button onClick={() => setPlantillaModal(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Plantilla Vinted"><Copy className="w-3.5 h-3.5" /></button>
+                                        <button onClick={() => duplicarProducto(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Duplicar"><Plus className="w-3.5 h-3.5" /></button>
+                                        <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"><Edit3 className="w-3.5 h-3.5 text-cyan-300" /></button>
+                                        <button onClick={async () => { if (window.confirm(`¿Borrar "${p.nombre}"?`)) { await deleteDoc(doc(db, 'productos', p.id)); notify('Prenda eliminada', 'info'); } }} className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 btn-tactile"><Trash2 className="w-3.5 h-3.5 text-rose-400" /></button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
 
-                      <div className={`${panel} 2xl:col-span-4 p-5`}>
+                      <div className={`${panel} 2xl:col-span-4 p-4 sm:p-5`}>
                         <h3 className="text-xs font-black uppercase tracking-wider text-indigo-300 mb-3">
                           Ventas del Lote ({ventasDelLote.length})
                         </h3>
@@ -3058,11 +3405,11 @@ function MainApp() {
                                   <span className="font-black text-cyan-400">{fmt(v.precioVenta)}</span>
                                   <button
                                     onClick={() => setEditVentaModal({ orig: v, nuevoPrecio: String(v.precioVenta), nuevaFecha: (v.fecha || '').slice(0, 10), nuevaCuentaId: v.cuentaId || '', nuevaTalla: v.talla || '' })}
-                                    className="px-2 py-1 rounded bg-white/5 hover:bg-white/10 font-bold btn-tactile"
+                                    className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 font-bold btn-tactile"
                                   >
                                     Editar
                                   </button>
-                                  <button onClick={() => anularVenta(v)} className="px-2 py-1 rounded bg-rose-500/15 text-rose-300 font-bold btn-tactile">
+                                  <button onClick={() => anularVenta(v)} className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 font-bold btn-tactile">
                                     X
                                   </button>
                                 </div>
@@ -3127,35 +3474,52 @@ function MainApp() {
         </main>
       </div>
 
-      {/* DOCK INFERIOR MÓVIL */}
-      <nav className="md:hidden fixed bottom-3 inset-x-4 z-40 bg-[#0d1323]/95 border border-slate-800 backdrop-blur-xl rounded-2xl p-2 flex justify-around shadow-2xl">
+      {/* DOCK INFERIOR MÓVIL CON ACCESO A ENVÍOS Y SAFE-AREA */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0b1020]/95 border-t border-slate-800/90 backdrop-blur-2xl px-2 pt-2 safe-bottom grid grid-cols-5 gap-1 shadow-2xl">
         {[
           { id: 'lotes', label: 'Lotes', icon: Package },
           { id: 'caja', label: 'La Caja', icon: LayoutDashboard },
+          { id: 'envios_trigger', label: 'Envíos', icon: Truck, badge: enviosPendientes.length },
           { id: 'multicuentas', label: 'Cuentas', icon: Smartphone },
           { id: 'admin', label: 'Admin', icon: Shield }
         ].map((t) => {
           const Icon = t.icon;
+          const isActive = activeTab === t.id;
           return (
-            <button key={t.id} onClick={() => navigateWithTransition(t.id, null)} className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex flex-col items-center btn-tactile ${activeTab === t.id ? 'bg-indigo-600 text-white' : 'text-slate-400'}`}>
-              <Icon className="w-4 h-4" /> {t.label}
+            <button
+              key={t.id}
+              onClick={() => {
+                if (t.id === 'envios_trigger') setEnviosOpen(true);
+                else navigateWithTransition(t.id, null);
+              }}
+              className={`relative py-2 rounded-xl text-[10px] font-bold flex flex-col items-center justify-center gap-0.5 btn-tactile ${
+                isActive ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{t.label}</span>
+              {t.badge > 0 && (
+                <span className="absolute top-1 right-2.5 w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
+                  {t.badge}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
       {/* =====================================================================
-          MODALES CON FÍSICA SPRING
+          MODALES RESPONSIVOS (HOJA INFERIOR EN MÓVIL / SPRING EN PC)
       ====================================================================== */}
       {spotlightOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center p-4 pt-20 animate-backdrop">
-          <div className={`${panel} w-full max-w-2xl p-5 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-start justify-center sm:p-4 sm:pt-20 animate-backdrop">
+          <div className={`${panel} w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 space-y-4 max-h-[88vh] flex flex-col animate-modal-responsive`}>
             <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <Search className="w-5 h-5 text-cyan-400" />
+              <Search className="w-5 h-5 text-cyan-400 shrink-0" />
               <input autoFocus placeholder="Buscar modelo o talla disponible (ej: 42)..." value={spotQuery} onChange={(e) => setSpotQuery(e.target.value)} className="flex-1 bg-transparent outline-none text-sm font-bold" />
-              <button onClick={() => setSpotlightOpen(false)}><X className="w-5 h-5" /></button>
+              <button onClick={() => setSpotlightOpen(false)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
-            <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+            <div className="overflow-y-auto space-y-2 pr-1">
               {productos
                 .filter((p) => {
                   const q = spotQuery.toLowerCase().trim();
@@ -3168,16 +3532,16 @@ function MainApp() {
                 .map((p) => {
                   const disp = Math.max(0, (Number(p.unidadesCompradas) || 0) - (ventasPorProd[p.id]?.uds || 0));
                   return (
-                    <div key={p.id} className="flex items-center justify-between p-3 rounded-xl bg-black/30 border border-white/10 hover:border-cyan-400/35 transition text-xs">
-                      <div>
-                        <div className="font-bold text-sm">{p.nombre}</div>
+                    <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-black/30 border border-white/10 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">{p.nombre}</div>
                         <div className="text-slate-400">
                           Stock: {disp} · {fmt(p.precioVentaObjetivo)} {stringifyTallas(p.tallas) ? `· [${stringifyTallas(p.tallas)}]` : ''}
                         </div>
                       </div>
-                      <div className="flex gap-2">
-                        {disp > 0 && <button onClick={() => { setSpotlightOpen(false); abrirVenta(p); }} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black btn-tactile">⚡ Vender</button>}
-                        <button onClick={() => { setSpotlightOpen(false); navigateWithTransition('lotes', p.loteId); }} className="px-3 py-1.5 rounded-lg bg-white/10 font-bold btn-tactile">Abrir Lote</button>
+                      <div className="flex gap-2 shrink-0">
+                        {disp > 0 && <button onClick={() => { setSpotlightOpen(false); abrirVenta(p); }} className="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 font-black btn-tactile">⚡ Vender</button>}
+                        <button onClick={() => { setSpotlightOpen(false); navigateWithTransition('lotes', p.loteId); }} className="px-3 py-2 rounded-lg bg-white/10 font-bold btn-tactile">Abrir</button>
                       </div>
                     </div>
                   );
@@ -3188,20 +3552,20 @@ function MainApp() {
       )}
 
       {ventaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop">
-          <form onSubmit={confirmarVenta} className={`${panel} w-full max-w-md p-6 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
+          <form onSubmit={confirmarVenta} className={`${panel} w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto safe-bottom animate-modal-responsive`}>
             <div className="flex justify-between items-center">
               <h3 className="font-black text-lg text-emerald-400">⚡ Confirmar Venta</h3>
-              <button type="button" onClick={() => setVentaModal(null)}><X className="w-5 h-5" /></button>
+              <button type="button" onClick={() => setVentaModal(null)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
             {!ventaModal.prod ? (
               <div className="space-y-2">
-                <input autoFocus placeholder="Buscar prenda con stock disponible..." value={quickSearch} onChange={(e) => setQuickSearch(e.target.value)} className="w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm outline-none focus:border-cyan-400" />
-                <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
+                <input autoFocus placeholder="Buscar prenda con stock disponible..." value={quickSearch} onChange={(e) => setQuickSearch(e.target.value)} className="w-full bg-black/40 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-cyan-400" />
+                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
                   {productos
                     .filter((p) => (Number(p.unidadesCompradas) || 0) - (ventasPorProd[p.id]?.uds || 0) > 0 && String(p.nombre || '').toLowerCase().includes(quickSearch.toLowerCase()))
                     .map((p) => (
-                      <button key={p.id} type="button" onClick={() => abrirVenta(p)} className="w-full text-left p-2.5 rounded-xl bg-black/30 hover:bg-cyan-500/15 border border-white/10 text-xs flex justify-between transition">
+                      <button key={p.id} type="button" onClick={() => abrirVenta(p)} className="w-full text-left p-3 rounded-xl bg-black/30 hover:bg-cyan-500/15 border border-white/10 text-xs flex justify-between transition">
                         <span className="font-bold">{p.nombre}</span>
                         <span className="text-cyan-300 font-black">{fmt(p.precioVentaObjetivo)}</span>
                       </button>
@@ -3210,16 +3574,16 @@ function MainApp() {
               </div>
             ) : (
               <>
-                <div className="p-3 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between">
-                  <span className="text-sm font-bold">{ventaModal.prod.nombre}</span>
-                  <span className="text-xs font-black text-emerald-400">
+                <div className="p-3 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold truncate">{ventaModal.prod.nombre}</span>
+                  <span className="text-xs font-black text-emerald-400 shrink-0">
                     Margen: {fmt((Number(vPrecio) || 0) - (Number(ventaModal.prod.precioCompra) || 0))}
                   </span>
                 </div>
                 {Object.keys(ventaModal.prod.tallas || {}).length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(ventaModal.prod.tallas).map(([t, q]) => (
-                      <button key={t} type="button" disabled={Number(q) <= 0} onClick={() => setVTalla(t)} className={`px-3 py-1 rounded-lg text-xs font-bold border btn-tactile ${vTalla === t ? 'bg-cyan-500 text-slate-950 border-cyan-300' : 'bg-black/30 border-white/10'}`}>
+                      <button key={t} type="button" disabled={Number(q) <= 0} onClick={() => setVTalla(t)} className={`px-3.5 py-2 rounded-xl text-xs font-black border btn-tactile ${vTalla === t ? 'bg-cyan-500 text-slate-950 border-cyan-300' : 'bg-black/30 border-white/10'}`}>
                         {t} ({q})
                       </button>
                     ))}
@@ -3228,21 +3592,21 @@ function MainApp() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-slate-400 font-bold">Precio Final (€)</label>
-                    <input type="number" step="0.01" required value={vPrecio} onChange={(e) => setVPrecio(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 font-black" />
+                    <input type="number" step="0.01" required value={vPrecio} onChange={(e) => setVPrecio(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 font-black" />
                   </div>
                   <div>
                     <label className="text-[11px] text-slate-400 font-bold">Fecha</label>
-                    <input type="date" value={vFecha} onChange={(e) => setVFecha(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm" />
+                    <input type="date" value={vFecha} onChange={(e) => setVFecha(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
                   </div>
                 </div>
                 <div>
                   <label className="text-[11px] text-slate-400 font-bold">Cuenta Vinted</label>
-                  <select value={vCuentaId} onChange={(e) => setVCuentaId(e.target.value)} className="mt-1 w-full bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2 text-sm">
+                  <select value={vCuentaId} onChange={(e) => setVCuentaId(e.target.value)} className="mt-1 w-full bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2.5 text-sm">
                     <option value="">Venta Manual</option>
                     {cuentas.map((c) => <option key={c.id} value={c.id}>@{c.usuarioVinted} ({c.dispositivo || c.tipo})</option>)}
                   </select>
                 </div>
-                <button type="submit" disabled={busyAction} className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm btn-tactile">
+                <button type="submit" disabled={busyAction} className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm btn-tactile">
                   {busyAction ? 'Registrando...' : 'Confirmar y Sumar al Saldo'}
                 </button>
               </>
@@ -3252,32 +3616,32 @@ function MainApp() {
       )}
 
       {editProdModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop">
-          <form onSubmit={guardarEdicionProducto} className={`${panel} w-full max-w-lg p-6 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
+          <form onSubmit={guardarEdicionProducto} className={`${panel} w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto safe-bottom animate-modal-responsive`}>
             <div className="flex justify-between items-center">
               <h3 className="font-black text-lg text-cyan-300">Editar Producto y Unidades</h3>
-              <button type="button" onClick={() => setEditProdModal(null)}><X className="w-5 h-5" /></button>
+              <button type="button" onClick={() => setEditProdModal(null)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
-            <input value={editProdModal.nombre} onChange={(e) => setEditProdModal({ ...editProdModal, nombre: e.target.value })} className="w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm font-bold" required />
-            <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-between">
+            <input value={editProdModal.nombre} onChange={(e) => setEditProdModal({ ...editProdModal, nombre: e.target.value })} className="w-full bg-black/40 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm font-bold" required />
+            <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-between gap-2">
               <div>
                 <span className="text-xs font-black uppercase text-cyan-300 block">Unidades Compradas</span>
                 <span className="text-[11px] text-slate-400">Vendidas: {ventasPorProd[editProdModal.id]?.uds || 0}</span>
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setEditProdModal({ ...editProdModal, unidadesCompradas: Math.max(ventasPorProd[editProdModal.id]?.uds || 1, (parseInt(editProdModal.unidadesCompradas, 10) || 1) - 1) })} className="w-8 h-8 rounded-lg bg-white/10 font-black btn-tactile">-</button>
-                <input type="number" value={editProdModal.unidadesCompradas} onChange={(e) => setEditProdModal({ ...editProdModal, unidadesCompradas: e.target.value })} className="w-16 text-center bg-black/50 border border-white/20 rounded-lg py-1 font-black" />
-                <button type="button" onClick={() => setEditProdModal({ ...editProdModal, unidadesCompradas: (parseInt(editProdModal.unidadesCompradas, 10) || 0) + 1 })} className="w-8 h-8 rounded-lg bg-white/10 font-black btn-tactile">+</button>
+                <button type="button" onClick={() => setEditProdModal({ ...editProdModal, unidadesCompradas: Math.max(ventasPorProd[editProdModal.id]?.uds || 1, (parseInt(editProdModal.unidadesCompradas, 10) || 1) - 1) })} className="w-10 h-10 rounded-xl bg-white/10 font-black text-lg btn-tactile">-</button>
+                <input type="number" value={editProdModal.unidadesCompradas} onChange={(e) => setEditProdModal({ ...editProdModal, unidadesCompradas: e.target.value })} className="w-16 text-center bg-black/50 border border-white/20 rounded-xl py-2 font-black" />
+                <button type="button" onClick={() => setEditProdModal({ ...editProdModal, unidadesCompradas: (parseInt(editProdModal.unidadesCompradas, 10) || 0) + 1 })} className="w-10 h-10 rounded-xl bg-white/10 font-black text-lg btn-tactile">+</button>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] text-slate-400">Coste Ud (€)</label>
-                <input type="number" step="0.01" value={editProdModal.precioCompra} onChange={(e) => setEditProdModal({ ...editProdModal, precioCompra: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm" />
+                <input type="number" step="0.01" value={editProdModal.precioCompra} onChange={(e) => setEditProdModal({ ...editProdModal, precioCompra: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
               </div>
               <div>
                 <label className="text-[11px] text-slate-400">Venta Objetivo (€)</label>
-                <input type="number" step="0.01" value={editProdModal.precioVentaObjetivo} onChange={(e) => setEditProdModal({ ...editProdModal, precioVentaObjetivo: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm" />
+                <input type="number" step="0.01" value={editProdModal.precioVentaObjetivo} onChange={(e) => setEditProdModal({ ...editProdModal, precioVentaObjetivo: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
               </div>
             </div>
             <div>
@@ -3292,12 +3656,12 @@ function MainApp() {
                   }}
                   className="text-cyan-300 font-bold"
                 >
-                  Sincronizar uds con tallas
+                  Sincronizar con tallas
                 </button>
               </div>
-              <input value={editProdModal.tallasText} onChange={(e) => setEditProdModal({ ...editProdModal, tallasText: e.target.value })} className="w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm" />
+              <input value={editProdModal.tallasText} onChange={(e) => setEditProdModal({ ...editProdModal, tallasText: e.target.value })} className="w-full bg-black/40 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm" />
             </div>
-            <button type="submit" disabled={busyAction} className="w-full py-3 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm btn-tactile">
+            <button type="submit" disabled={busyAction} className="w-full py-3.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm btn-tactile">
               {busyAction ? 'Guardando...' : 'Guardar Cambios'}
             </button>
           </form>
@@ -3305,37 +3669,37 @@ function MainApp() {
       )}
 
       {editVentaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop">
-          <form onSubmit={guardarEdicionVenta} className={`${panel} w-full max-w-md p-6 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
+          <form onSubmit={guardarEdicionVenta} className={`${panel} w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 safe-bottom animate-modal-responsive`}>
             <div className="flex justify-between items-center">
               <h3 className="font-black text-lg text-cyan-300">Editar Venta Realizada</h3>
-              <button type="button" onClick={() => setEditVentaModal(null)}><X className="w-5 h-5" /></button>
+              <button type="button" onClick={() => setEditVentaModal(null)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
             <div className="text-xs font-bold text-slate-300">{editVentaModal.orig.productoNombre}</div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] text-slate-400">Precio (€)</label>
-                <input type="number" step="0.01" value={editVentaModal.nuevoPrecio} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevoPrecio: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 font-black" required />
+                <input type="number" step="0.01" value={editVentaModal.nuevoPrecio} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevoPrecio: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 font-black" required />
               </div>
               <div>
                 <label className="text-[11px] text-slate-400">Fecha</label>
-                <input type="date" value={editVentaModal.nuevaFecha} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaFecha: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm" />
+                <input type="date" value={editVentaModal.nuevaFecha} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaFecha: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] text-slate-400">Talla</label>
-                <input value={editVentaModal.nuevaTalla} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaTalla: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2 text-sm" />
+                <input value={editVentaModal.nuevaTalla} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaTalla: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
               </div>
               <div>
                 <label className="text-[11px] text-slate-400">Cuenta Vinted</label>
-                <select value={editVentaModal.nuevaCuentaId} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaCuentaId: e.target.value })} className="mt-1 w-full bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2 text-sm">
+                <select value={editVentaModal.nuevaCuentaId} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaCuentaId: e.target.value })} className="mt-1 w-full bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2.5 text-sm">
                   <option value="">Manual</option>
                   {cuentas.map((c) => <option key={c.id} value={c.id}>@{c.usuarioVinted}</option>)}
                 </select>
               </div>
             </div>
-            <button type="submit" disabled={busyAction} className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm btn-tactile">
+            <button type="submit" disabled={busyAction} className="w-full py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm btn-tactile">
               Guardar y Recalcular Caja
             </button>
           </form>
@@ -3343,23 +3707,23 @@ function MainApp() {
       )}
 
       {enviosOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop">
-          <div className={`${panel} w-full max-w-2xl p-6 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
+          <div className={`${panel} w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 max-h-[88vh] flex flex-col safe-bottom animate-modal-responsive`}>
             <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-amber-300">📦 Cola de Envíos ({enviosPendientes.length})</h3>
-              <button onClick={() => setEnviosOpen(false)}><X className="w-5 h-5" /></button>
+              <h3 className="font-black text-base sm:text-lg text-amber-300">📦 Cola de Envíos ({enviosPendientes.length})</h3>
+              <button onClick={() => setEnviosOpen(false)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
-            <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+            <div className="overflow-y-auto space-y-2 pr-1">
               {enviosPendientes.length === 0 ? (
                 <p className="text-xs text-slate-400 py-10 text-center">Todos los paquetes han sido entregados.</p>
               ) : (
                 enviosPendientes.map((v) => (
-                  <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-black/30 border border-white/10 text-xs">
+                  <div key={v.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-xl bg-black/30 border border-white/10 text-xs">
                     <div>
-                      <div className="font-bold">{v.productoNombre} {v.talla && <span className="text-cyan-300">(Talla {v.talla})</span>}</div>
-                      <div className="text-slate-400">{v.cuentaNombre || 'Manual'} · 📱 {v.dispositivo || '—'}</div>
+                      <div className="font-bold text-sm">{v.productoNombre} {v.talla && <span className="text-cyan-300">(Talla {v.talla})</span>}</div>
+                      <div className="text-slate-400 mt-0.5">{v.cuentaNombre || 'Manual'} · 📱 {v.dispositivo || '—'}</div>
                     </div>
-                    <div className="flex gap-1.5">
+                    <div className="grid grid-cols-3 sm:flex gap-1.5">
                       {['pendiente', 'enviado', 'entregado'].map((est) => (
                         <button
                           key={est}
@@ -3367,7 +3731,7 @@ function MainApp() {
                             updateDoc(doc(db, 'ventas', v.id), { estadoEnvio: est });
                             notify(`Paquete marcado como ${est}`);
                           }}
-                          className={`px-2.5 py-1 rounded-lg font-bold capitalize btn-tactile ${(v.estadoEnvio || 'pendiente') === est ? 'bg-emerald-500 text-slate-950' : 'bg-white/10'}`}
+                          className={`px-2.5 py-2 sm:py-1 rounded-lg font-bold capitalize text-center btn-tactile ${(v.estadoEnvio || 'pendiente') === est ? 'bg-emerald-500 text-slate-950' : 'bg-white/10'}`}
                         >
                           {est}
                         </button>
@@ -3382,24 +3746,24 @@ function MainApp() {
       )}
 
       {calcOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop">
-          <div className={`${panel} w-full max-w-sm p-6 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
+          <div className={`${panel} w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 safe-bottom animate-modal-responsive`}>
             <div className="flex justify-between items-center">
               <h3 className="font-black text-lg text-violet-300">🧮 Simulador de Regateos / ROI</h3>
-              <button onClick={() => setCalcOpen(false)}><X className="w-5 h-5" /></button>
+              <button onClick={() => setCalcOpen(false)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="text-[10px] text-slate-400 uppercase font-bold">Coste (€)</label>
-                <input type="number" value={calcCoste} onChange={(e) => setCalcCoste(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-2.5 py-2 font-black text-sm" />
+                <input type="number" value={calcCoste} onChange={(e) => setCalcCoste(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-2.5 py-2.5 font-black text-sm" />
               </div>
               <div>
                 <label className="text-[10px] text-violet-300 uppercase font-bold">Extra (€)</label>
-                <input type="number" value={calcDestacar} onChange={(e) => setCalcDestacar(e.target.value)} className="mt-1 w-full bg-black/40 border border-violet-400/30 rounded-xl px-2.5 py-2 font-black text-sm" />
+                <input type="number" value={calcDestacar} onChange={(e) => setCalcDestacar(e.target.value)} className="mt-1 w-full bg-black/40 border border-violet-400/30 rounded-xl px-2.5 py-2.5 font-black text-sm" />
               </div>
               <div>
                 <label className="text-[10px] text-cyan-300 uppercase font-bold">Oferta (€)</label>
-                <input type="number" value={calcOferta} onChange={(e) => setCalcOferta(e.target.value)} className="mt-1 w-full bg-black/40 border border-cyan-400/30 rounded-xl px-2.5 py-2 font-black text-sm" />
+                <input type="number" value={calcOferta} onChange={(e) => setCalcOferta(e.target.value)} className="mt-1 w-full bg-black/40 border border-cyan-400/30 rounded-xl px-2.5 py-2.5 font-black text-sm" />
               </div>
             </div>
             <div className="p-4 rounded-xl bg-black/30 border border-white/10 text-sm space-y-1.5">
@@ -3420,11 +3784,11 @@ function MainApp() {
       )}
 
       {plantillaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop">
-          <div className={`${panel} w-full max-w-md p-6 space-y-4 animate-modal`}>
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
+          <div className={`${panel} w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 safe-bottom animate-modal-responsive`}>
             <div className="flex justify-between items-center">
               <h3 className="font-black text-lg text-violet-300">📋 Plantilla Rápida Vinted</h3>
-              <button onClick={() => setPlantillaModal(null)}><X className="w-5 h-5" /></button>
+              <button onClick={() => setPlantillaModal(null)} className="p-1"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-3.5 rounded-xl bg-black/30 border border-white/10 text-xs space-y-2">
               <div className="flex justify-between items-center">
@@ -3434,7 +3798,7 @@ function MainApp() {
                     navigator.clipboard.writeText(plantillaModal.tituloVinted || plantillaModal.nombre);
                     notify('Título copiado al portapapeles');
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-violet-600 text-white font-bold btn-tactile"
+                  className="px-3 py-1.5 rounded-lg bg-violet-600 text-white font-bold btn-tactile"
                 >
                   Copiar Título
                 </button>
@@ -3449,7 +3813,7 @@ function MainApp() {
                     navigator.clipboard.writeText(plantillaModal.descripcionVinted || '');
                     notify('Descripción copiada al portapapeles');
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-cyan-500 text-slate-950 font-bold btn-tactile"
+                  className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold btn-tactile"
                 >
                   Copiar Descripción
                 </button>
