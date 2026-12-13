@@ -10,7 +10,7 @@ import {
   Archive, Sparkles, Upload, X, TrendingUp, Calendar,
   ChevronLeft, ChevronRight, Award, Layers, ShieldCheck, Eye, EyeOff,
   KeyRound, Download, RefreshCw, LayoutDashboard, CreditCard, Clock,
-  CheckCircle2, AlertTriangle, Activity, Menu
+  CheckCircle2, AlertTriangle, Activity, Menu, Heart, ExternalLink, Bot, FileSpreadsheet
 } from 'lucide-react';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid
@@ -119,7 +119,6 @@ const MotionStyles = () => (
     .btn-tactile:active:not(:disabled) {
       transform: scale(0.95);
     }
-    /* Evita el auto-zoom molesto de Safari iOS y Chrome Android al tocar inputs */
     @media (max-width: 767px) {
       input, select, textarea {
         font-size: 16px !important;
@@ -135,11 +134,10 @@ const MotionStyles = () => (
   `}</style>
 );
 
-// ============================================================================
-// CONTADOR NUMÉRICO ANIMADO A 60FPS
-// ============================================================================
 const fmt = (n) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
+
+const cleanSizeLabel = (rawKey) => String(rawKey || '').split(':')[0].trim();
 
 const AnimatedCurrency = React.memo(({ value, prefix = '', className = '' }) => {
   const target = Number(value) || 0;
@@ -183,18 +181,15 @@ const AnimatedCurrency = React.memo(({ value, prefix = '', className = '' }) => 
   );
 });
 
-// ============================================================================
-// PANTALLA DE CARGA CORPORATIVA CON PROGRESO REAL DE FIREBASE
-// ============================================================================
 const BootLoader = ({ syncStatus, currentUser }) => {
   const steps = [
     { key: 'auth', label: 'Túnel seguro Firebase Auth' },
     { key: 'lotes', label: 'Estructura de Lotes y Socios' },
-    { key: 'productos', label: 'Inventario, Fotos y Tallas' },
+    { key: 'productos', label: 'Inventario, Tallas y Métricas Vinted' },
     { key: 'ventas', label: 'Libro Mayor de Ventas' },
     { key: 'gastos', label: 'Movimientos de Inversión y Saldo' },
     { key: 'cuentas', label: 'Bóveda Multicuentas DAC7' },
-    { key: 'config', label: 'Preferencias del ERP' }
+    { key: 'config', label: 'Preferencias del Ecosistema 50/50' }
   ];
   const doneCount = steps.filter((s) => syncStatus[s.key]).length;
   const pct = Math.round((doneCount / steps.length) * 100);
@@ -214,11 +209,11 @@ const BootLoader = ({ syncStatus, currentUser }) => {
           </div>
           <div>
             <div className="text-[10px] font-black uppercase tracking-widest text-cyan-400">
-              Enterprise Cloud ERP · vinted-2422a
+              Enterprise Cloud ERP + Extensión · vinted-2422a
             </div>
-            <h1 className="text-xl font-black tracking-tight mt-0.5">VINTED CONTROL</h1>
+            <h1 className="text-xl font-black tracking-tight mt-0.5">VINTED CONTROL 50/50</h1>
             <p className="text-xs text-slate-400 capitalize">
-              Sincronizando datos{currentUser ? ` de ${currentUser}` : ''}...
+              Sincronizando ecosistema{currentUser ? ` de ${currentUser}` : ''}...
             </p>
           </div>
         </div>
@@ -353,12 +348,19 @@ const CATS_EXTRA_LOTE = [
   { id: 'otros', label: '⚙️ Otro Gasto', defaultDestino: 'saldo', badge: 'bg-slate-500/15 text-slate-300 border-slate-400/30' }
 ];
 
+// Parser robusto que limpia dobles puntos accidentales como "37 1/3:1:1" -> clave "37 1/3", cantidad 1
 const parseTallas = (txt) => {
   const res = {};
   if (!txt || !String(txt).trim()) return res;
   String(txt).split(',').forEach((part) => {
-    const [k, v] = part.split(':').map((s) => s.trim());
-    if (k) res[k] = Math.max(0, parseInt(v ?? '1', 10) || 0);
+    const trozos = part.split(':').map((s) => s.trim()).filter(Boolean);
+    if (trozos.length >= 2) {
+      const k = trozos[0];
+      const v = trozos[trozos.length - 1];
+      if (k) res[k] = Math.max(0, parseInt(v, 10) || 0);
+    } else if (trozos.length === 1 && trozos[0]) {
+      res[trozos[0]] = 1;
+    }
   });
   return res;
 };
@@ -366,7 +368,7 @@ const parseTallas = (txt) => {
 const stringifyTallas = (obj) => {
   if (!obj || typeof obj !== 'object') return '';
   return Object.entries(obj)
-    .map(([k, v]) => `${k}:${v}`)
+    .map(([k, v]) => `${cleanSizeLabel(k)}:${v}`)
     .join(', ');
 };
 
@@ -390,7 +392,7 @@ const compressImg = (file) =>
   });
 
 // ============================================================================
-// PANELES SECUNDARIOS: LA CAJA, MULTICUENTAS Y ADMIN (ADAPTADOS A MÓVIL Y PC)
+// PANELES SECUNDARIOS: LA CAJA (CON ANALÍTICA FASE 4), MULTICUENTAS Y ADMIN
 // ============================================================================
 const VaultPanels = React.memo(function VaultPanels({
   activeTab,
@@ -412,6 +414,7 @@ const VaultPanels = React.memo(function VaultPanels({
   onChangePassword,
   onCleanOrphanSales,
   onExportCSV,
+  onExportFiscal5050CSV,
   onExportJSON,
   onImportJSON,
   notify
@@ -690,6 +693,39 @@ const VaultPanels = React.memo(function VaultPanels({
     });
     const topArticulos = Object.values(rankingMap).sort((a, b) => b.limpio - a.limpio).slice(0, 5);
 
+    // FASE 4: ANALÍTICA DE CICLO DE VIDA, FAVORITOS Y ROTACIÓN VINTED
+    const ventasCountMap = {};
+    ventas.forEach((v) => {
+      if (v.productoId) ventasCountMap[v.productoId] = (ventasCountMap[v.productoId] || 0) + 1;
+    });
+
+    const nowMs = Date.now();
+    const stockAnalitico = productos
+      .map((p) => {
+        const vend = ventasCountMap[p.id] ?? (Number(p.unidadesVendidas) || 0);
+        const comp = Number(p.unidadesCompradas) || 0;
+        const disp = Math.max(0, comp - vend);
+        const refDate = p.lastRelistAt || p.creadoEn;
+        const dias = refDate ? Math.floor((nowMs - new Date(refDate).getTime()) / 86400000) : 0;
+        const likes = Number(p.favoritosVinted) || 0;
+        const visitas = Number(p.visitasVinted) || 0;
+        return { ...p, disp, vend, comp, dias, likes, visitas };
+      })
+      .filter((p) => p.disp > 0);
+
+    const calientesConLikes = [...stockAnalitico]
+      .filter((p) => p.likes > 0)
+      .sort((a, b) => b.likes - a.likes)
+      .slice(0, 5);
+
+    const estancadosRotacion = [...stockAnalitico]
+      .filter((p) => p.dias >= 7)
+      .sort((a, b) => b.dias - a.dias)
+      .slice(0, 5);
+
+    const totalLikesVinted = stockAnalitico.reduce((a, p) => a + p.likes, 0);
+    const totalVisitasVinted = stockAnalitico.reduce((a, p) => a + p.visitas, 0);
+
     const currentYM = todayISO.slice(0, 7);
     const ventasMesActual = ventas.filter((v) => (v.fecha || '').startsWith(currentYM));
     const gastosMesActual = gastosInversionAll.filter((g) => (g.fecha || '').startsWith(currentYM));
@@ -720,6 +756,10 @@ const VaultPanels = React.memo(function VaultPanels({
       esteban,
       chartData,
       topArticulos,
+      calientesConLikes,
+      estancadosRotacion,
+      totalLikesVinted,
+      totalVisitasVinted,
       benMesActual
     };
   }, [lotes, productos, ventas, gastosGenerales, periodRange, periodMode, selectedMonth, selectedYear, weekStart, lotesMap, prodMap, todayISO]);
@@ -794,7 +834,7 @@ const VaultPanels = React.memo(function VaultPanels({
 
     return (
       <div className="space-y-4 sm:space-y-5 animate-view">
-        {/* 4 KPIs GLOBALES (2x2 en móvil, 4 en escritorio) */}
+        {/* 4 KPIs GLOBALES */}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           <div className={`${panelCard} p-4 sm:p-5 border-l-4 border-l-slate-400 animate-cascade`} style={{ animationDelay: '0ms' }}>
             <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-400">Inversión Total</div>
@@ -839,7 +879,7 @@ const VaultPanels = React.memo(function VaultPanels({
           </div>
         </div>
 
-        {/* SELECTOR TEMPORAL MAESTRO */}
+        {/* SELECTOR TEMPORAL MAESTRO + EXPORTACIÓN FISCAL 50/50 */}
         <div className={`${panelCard} p-3 sm:p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3`}>
           <div className="grid grid-cols-4 md:flex items-center gap-1 bg-black/25 p-1 rounded-xl border border-white/5">
             {[
@@ -860,41 +900,40 @@ const VaultPanels = React.memo(function VaultPanels({
             ))}
           </div>
 
-          {periodMode !== 'historico' && (
-            <div className="flex items-center justify-between md:justify-end gap-2">
-              <button onClick={() => shiftPeriod(-1)} className="p-2.5 md:p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              {periodMode === 'mensual' ? (
-                <input
-                  type="month"
-                  value={selectedMonth}
-                  onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-                  className="flex-1 md:flex-initial bg-black/30 border border-white/15 rounded-xl px-3 py-2 md:py-1.5 text-xs font-bold text-cyan-300 outline-none text-center"
-                />
-              ) : (
-                <div className="flex-1 md:flex-initial justify-center px-3.5 py-2 md:py-1.5 rounded-xl bg-black/30 border border-white/15 text-xs font-bold text-cyan-300 flex items-center gap-2">
-                  <Calendar className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{periodRange.label}</span>
-                </div>
-              )}
-              <button onClick={() => shiftPeriod(1)} className="p-2.5 md:p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => {
-                  setSelectedMonth(todayISO.slice(0, 7));
-                  setSelectedYear(new Date().getFullYear());
-                  setWeekStart(getMonday(new Date()));
-                }}
-                className="px-3 py-2 md:py-1.5 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-400/25 text-xs font-bold btn-tactile"
-              >
-                Hoy
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-2">
+            {periodMode !== 'historico' && (
+              <>
+                <button onClick={() => shiftPeriod(-1)} className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                {periodMode === 'mensual' ? (
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+                    className="bg-black/30 border border-white/15 rounded-xl px-3 py-1.5 text-xs font-bold text-cyan-300 outline-none text-center"
+                  />
+                ) : (
+                  <div className="px-3.5 py-1.5 rounded-xl bg-black/30 border border-white/15 text-xs font-bold text-cyan-300 flex items-center gap-2">
+                    <Calendar className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">{periodRange.label}</span>
+                  </div>
+                )}
+                <button onClick={() => shiftPeriod(1)} className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 btn-tactile">
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </>
+            )}
+            <button
+              onClick={() => onExportFiscal5050CSV(metrics.ventasPeriodo, periodRange.label)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-400/30 text-xs font-black flex items-center gap-1.5 btn-tactile"
+              title="Descargar liquidación 50/50 e informe fiscal de este periodo"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" /> Informe 50/50 (.CSV)
+            </button>
+          </div>
         </div>
 
-        {/* MÉTRICAS DEL PERIODO SELECCIONADO */}
+        {/* MÉTRICAS DEL PERIODO */}
         <div key={`per-${periodMode}-${periodRange.start}`} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 animate-view">
           <div className={`${panelCard} p-4 sm:p-5`}>
             <div className="text-xs font-bold text-slate-400">Facturado ({periodRange.label})</div>
@@ -969,6 +1008,60 @@ const VaultPanels = React.memo(function VaultPanels({
                 className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400 shimmer-bar transition-all duration-700"
                 style={{ width: `${pctMeta}%` }}
               />
+            </div>
+          </div>
+        </div>
+
+        {/* NUEVO BLOQUE FASE 4: ANALÍTICA DE CICLO DE VIDA, FAVORITOS Y ROTACIÓN VINTED */}
+        <div className={`${panelCard} p-4 sm:p-5 border border-indigo-500/25`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div>
+              <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-indigo-300 flex items-center gap-2">
+                <Heart className="w-4 h-4 text-rose-400" /> Ciclo de Vida, Favoritos y Rotación Vinted (Sync Extensión v2.0)
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Cruza likes reales de Vinted y días publicado para detectar qué pares ofertar hoy y cuáles republicar
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-black">
+              <span className="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-400/30">
+                ♥ {metrics.totalLikesVinted} Likes activos
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                👁️ {metrics.totalVisitasVinted} Visitas
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-3.5 rounded-xl bg-black/25 border border-white/5 space-y-2">
+              <div className="text-xs font-black text-rose-300 uppercase">🔥 Alto Interés en Vinted (Lanzar Auto-Oferta)</div>
+              {metrics.calientesConLikes.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">
+                  Abre tu perfil en Vinted y pulsa <strong>📊 Armario</strong> en la extensión para traer los ♥ favoritos reales.
+                </p>
+              ) : (
+                metrics.calientesConLikes.map((p) => (
+                  <div key={p.id} onClick={() => onOpenLote(p.loteId)} className="flex items-center justify-between text-xs p-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] cursor-pointer">
+                    <span className="font-bold truncate pr-2">{p.nombre} ({p.disp} disp)</span>
+                    <span className="font-black text-rose-300 shrink-0">♥ {p.likes} · {p.dias}d</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-black/25 border border-white/5 space-y-2">
+              <div className="text-xs font-black text-amber-300 uppercase">🧊 Stock Estancado +7 Días (Encolar Republicación)</div>
+              {metrics.estancadosRotacion.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">Todo el stock activo tiene menos de 7 días desde su última subida.</p>
+              ) : (
+                metrics.estancadosRotacion.map((p) => (
+                  <div key={p.id} onClick={() => onOpenLote(p.loteId)} className="flex items-center justify-between text-xs p-2 rounded-lg bg-white/[0.03] hover:bg-white/[0.07] cursor-pointer">
+                    <span className="font-bold truncate pr-2">{p.nombre} ({p.disp} disp)</span>
+                    <span className="font-black text-amber-300 shrink-0">🕒 +{p.dias}d · ♥ {p.likes}</span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -1112,7 +1205,7 @@ const VaultPanels = React.memo(function VaultPanels({
           </div>
         </div>
 
-        {/* MATRIZ POR LOTES (TARJETAS EN MÓVIL + TABLA EN PC) + ÚLTIMAS VENTAS */}
+        {/* MATRIZ POR LOTES + ÚLTIMAS VENTAS */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5">
           <div className={`${panelCard} xl:col-span-7 p-4 sm:p-5`}>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -1135,7 +1228,6 @@ const VaultPanels = React.memo(function VaultPanels({
               </div>
             </div>
 
-            {/* Vista Móvil: Tarjetas Táctiles de Lotes */}
             <div className="md:hidden space-y-2.5">
               {filasLotesCalculadas.map(({ lote, invL, factL, netoMostrar, saldoActualLote }) => (
                 <div
@@ -1169,7 +1261,6 @@ const VaultPanels = React.memo(function VaultPanels({
               ))}
             </div>
 
-            {/* Vista Escritorio: Tabla Completa */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="uppercase text-slate-400 border-b border-white/10">
@@ -1212,7 +1303,7 @@ const VaultPanels = React.memo(function VaultPanels({
                   <div className="min-w-0">
                     <div className="font-bold truncate">
                       {v.productoNombre || prodMap[v.productoId]?.nombre || 'Prenda'}
-                      {v.talla && <span className="ml-1.5 text-cyan-300">({v.talla})</span>}
+                      {v.talla && <span className="ml-1.5 text-cyan-300">({cleanSizeLabel(v.talla)})</span>}
                     </div>
                     <div className="text-[11px] text-slate-500">{(v.fecha || '').slice(0, 10)} · {v.cuentaNombre || 'Manual'}</div>
                   </div>
@@ -1364,9 +1455,12 @@ const VaultPanels = React.memo(function VaultPanels({
         </div>
 
         <div className={`${panelCard} p-4 sm:p-5 space-y-3`}>
-          <h3 className="font-black text-base flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Backups y Base de Datos</h3>
+          <h3 className="font-black text-base flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Exportación Fiscal 50/50 y Backups</h3>
           <div className="grid grid-cols-2 gap-2.5">
-            <button onClick={onExportCSV} className="justify-center px-3 py-2.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Excel .CSV</button>
+            <button onClick={() => onExportFiscal5050CSV(ventas, 'Historico_Completo')} className="col-span-2 justify-center px-3 py-2.5 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-400/35 font-black text-xs flex items-center gap-1.5 btn-tactile">
+              <FileSpreadsheet className="w-4 h-4" /> Descargar Informe Fiscal & Reparto 50/50 (.CSV)
+            </button>
+            <button onClick={onExportCSV} className="justify-center px-3 py-2.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Ventas Simple</button>
             <button onClick={onExportJSON} className="justify-center px-3 py-2.5 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Backup .JSON</button>
             <label className="justify-center px-3 py-2.5 rounded-xl bg-violet-500/20 text-violet-300 border border-violet-400/30 font-bold text-xs flex items-center gap-1.5 cursor-pointer btn-tactile">
               <Upload className="w-4 h-4" /> Restaurar .JSON
@@ -1379,7 +1473,7 @@ const VaultPanels = React.memo(function VaultPanels({
 
       <div className={`${panelCard} p-4 sm:p-5`}>
         <h3 className="font-black text-base flex items-center gap-2 mb-3">
-          <Activity className="w-4 h-4 text-indigo-400" /> Registro de Auditoría en Tiempo Real
+          <Activity className="w-4 h-4 text-indigo-400" /> Registro de Auditoría en Tiempo Real (Panel + Extensión Chrome)
         </h3>
         <div className="space-y-1.5 max-h-72 overflow-y-auto text-xs pr-1">
           {logs.slice(0, 45).map((lg, idx) => (
@@ -1395,7 +1489,7 @@ const VaultPanels = React.memo(function VaultPanels({
 });
 
 // ============================================================================
-// APLICACIÓN PRINCIPAL DEL DASHBOARD ERP (100% OPTIMIZADA MÓVIL + PC)
+// APLICACIÓN PRINCIPAL DEL DASHBOARD ERP (FASES 1 A 4 INTEGRADAS)
 // ============================================================================
 function MainApp() {
   const todayISO = new Date().toISOString().slice(0, 10);
@@ -1751,9 +1845,9 @@ function MainApp() {
       const st = ventasPorProd[p.id]?.uds || 0;
       if ((Number(p.unidadesCompradas) || 0) - st <= 0) return false;
       const ref = p.lastRelistAt || p.creadoEn;
-      return ref && (now - new Date(ref).getTime()) / 86400000 >= 12;
+      return ref && (now - new Date(ref).getTime()) / 86400000 >= 7;
     });
-    if (estancados.length > 0) list.push(`🕒 ${estancados.length} prenda(s) llevan +12 días sin venderse (resubir)`);
+    if (estancados.length > 0) list.push(`🕒 ${estancados.length} prenda(s) llevan +7 días sin venderse (republicar en extensión)`);
     return list;
   }, [cuentas, ventas, productos, ventasPorProd]);
 
@@ -1862,6 +1956,7 @@ function MainApp() {
       unidadesVendidas: 0,
       precioCompra: Number(p.precioCompra) || 0,
       precioVentaObjetivo: Number(p.precioVentaObjetivo) || 0,
+      precioMinimoIA: Number(p.precioMinimoIA) || 0,
       ingresadoReal: 0,
       tallas: p.tallas || {},
       foto: p.foto || '',
@@ -1874,11 +1969,11 @@ function MainApp() {
     notify(`"${p.nombre}" duplicado`);
   };
 
-  const abrirVenta = (prod, preTalla = '') => {
+  const abrirVenta = (prod, preTallaKey = '') => {
     const tallasDisp = Object.entries(prod.tallas || {}).filter(([, q]) => Number(q) > 0);
     setVentaModal({ prod, quickMode: false });
     setVPrecio(String(prod.precioVentaObjetivo || ''));
-    setVTalla(preTalla || (tallasDisp[0] ? tallasDisp[0][0] : ''));
+    setVTalla(preTallaKey || (tallasDisp[0] ? tallasDisp[0][0] : ''));
     setVCuentaId(cuentas[0]?.id || '');
     setVFecha(todayISO);
   };
@@ -1898,6 +1993,7 @@ function MainApp() {
       }
 
       const prevStat = ventasPorProd[prod.id] || { uds: 0, ingresado: 0 };
+      const tallaLimpiaGuardar = cleanSizeLabel(vTalla);
 
       await addDoc(collection(db, 'ventas'), {
         productoId: prod.id,
@@ -1906,7 +2002,7 @@ function MainApp() {
         precioCompra: Number(prod.precioCompra) || 0,
         precioVenta: precioFinal,
         beneficioBruto: precioFinal - (Number(prod.precioCompra) || 0),
-        talla: vTalla || '',
+        talla: tallaLimpiaGuardar || '',
         cuentaId: cuentaObj?.id || '',
         cuentaNombre: cuentaObj ? `@${cuentaObj.usuarioVinted}` : 'Manual',
         dispositivo: cuentaObj?.dispositivo || '',
@@ -1947,25 +2043,15 @@ function MainApp() {
         cuentaId: cuentaObj?.id || '',
         cuentaNombre: cuentaObj ? `@${cuentaObj.usuarioVinted}` : 'Manual',
         dispositivo: cuentaObj?.dispositivo || '',
-        talla: nuevaTalla || ''
+        talla: cleanSizeLabel(nuevaTalla) || ''
       });
 
       if (p) {
-        const nuevasTallas = { ...(p.tallas || {}) };
-        if ((orig.talla || '') !== (nuevaTalla || '')) {
-          if (orig.talla && nuevasTallas[orig.talla] !== undefined) {
-            nuevasTallas[orig.talla] = Number(nuevasTallas[orig.talla]) + 1;
-          }
-          if (nuevaTalla && nuevasTallas[nuevaTalla] !== undefined) {
-            nuevasTallas[nuevaTalla] = Math.max(0, Number(nuevasTallas[nuevaTalla]) - 1);
-          }
-        }
         const otrasVentas = ventas.filter((v) => v.productoId === p.id && v.id !== orig.id);
         const nuevoIngresado = otrasVentas.reduce((a, v) => a + (Number(v.precioVenta) || 0), 0) + precioNum;
         await updateDoc(doc(db, 'productos', p.id), {
           ingresadoReal: nuevoIngresado,
-          unidadesVendidas: otrasVentas.length + 1,
-          tallas: nuevasTallas
+          unidadesVendidas: otrasVentas.length + 1
         });
       }
       notify('Venta editada y caja recalculada');
@@ -1981,9 +2067,8 @@ function MainApp() {
     await deleteDoc(doc(db, 'ventas', v.id));
     if (p) {
       const nuevasTallas = { ...(p.tallas || {}) };
-      if (v.talla && nuevasTallas[v.talla] !== undefined) {
-        nuevasTallas[v.talla] = Number(nuevasTallas[v.talla]) + 1;
-      }
+      const matchKey = Object.keys(nuevasTallas).find((k) => cleanSizeLabel(k) === cleanSizeLabel(v.talla));
+      if (matchKey) nuevasTallas[matchKey] = Number(nuevasTallas[matchKey]) + 1;
       const restantes = ventas.filter((x) => x.productoId === p.id && x.id !== v.id);
       await updateDoc(doc(db, 'productos', p.id), {
         unidadesVendidas: restantes.length,
@@ -2008,11 +2093,12 @@ function MainApp() {
         unidadesCompradas: udsManual,
         precioCompra: Number(editProdModal.precioCompra) || 0,
         precioVentaObjetivo: Number(editProdModal.precioVentaObjetivo) || 0,
+        precioMinimoIA: Number(editProdModal.precioMinimoIA) || 0,
         tallas: tallasObj,
         tituloVinted: editProdModal.tituloVinted || '',
         descripcionVinted: editProdModal.descripcionVinted || ''
       });
-      notify('Producto actualizado');
+      notify('Producto y suelo IA actualizados');
       setEditProdModal(null);
     } finally {
       setBusyAction(false);
@@ -2025,7 +2111,7 @@ function MainApp() {
       rows.push([
         v.fecha || '',
         `"${String(v.productoNombre || '').replace(/"/g, '""')}"`,
-        v.talla || '',
+        cleanSizeLabel(v.talla || ''),
         v.precioCompra || 0,
         v.precioVenta || 0,
         (Number(v.precioVenta) || 0) - (Number(v.precioCompra) || 0),
@@ -2036,1801 +2122,4 @@ function MainApp() {
     const blob = new Blob([rows.map((r) => r.join(';')).join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `vinted_ventas_${todayISO}.csv`;
-    a.click();
-    notify('Archivo Excel .CSV descargado');
-  };
-
-  const exportarJSON = () => {
-    const backup = { lotes, productos, ventas, cuentas, gastosGenerales, exportadoEn: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `backup_vinted_${todayISO}.json`;
-    a.click();
-    notify('Copia de seguridad .JSON descargada');
-  };
-
-  const importarJSON = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !window.confirm('¿Restaurar backup JSON sobre la base de datos?')) return;
-    const data = JSON.parse(await file.text());
-    const restoreCol = async (colName, arr) => {
-      if (!Array.isArray(arr)) return;
-      for (const item of arr) {
-        const { id, ...rest } = item;
-        if (id) await setDoc(doc(db, colName, id), rest, { merge: true });
-      }
-    };
-    await restoreCol('lotes', data.lotes);
-    await restoreCol('productos', data.productos);
-    await restoreCol('ventas', data.ventas);
-    await restoreCol('cuentas', data.cuentas);
-    await restoreCol('gastos_generales', data.gastosGenerales);
-    notify('Copia de seguridad restaurada');
-  };
-
-  if (!bootFinished) {
-    return (
-      <>
-        <MotionStyles />
-        <BootLoader syncStatus={syncStatus} currentUser={currentUser} />
-      </>
-    );
-  }
-
-  if (!currentUser) {
-    return (
-      <div className="min-h-screen bg-[#050811] text-white flex items-center justify-center p-4 relative overflow-hidden">
-        <MotionStyles />
-        <div className="absolute -top-32 -left-24 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl animate-aurora" />
-        <div className="absolute -bottom-32 -right-24 w-96 h-96 bg-cyan-500/20 rounded-full blur-3xl animate-aurora" />
-
-        <form onSubmit={handleLogin} className="w-full max-w-md bg-[#0d1323]/90 border border-slate-800 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative z-10 animate-view">
-          <div className="text-center">
-            <span className="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-widest bg-indigo-500/15 text-indigo-300 border border-indigo-400/30">
-              ERP Dashboard · 50 / 50
-            </span>
-            <h1 className="text-3xl font-black mt-3 tracking-tight">VINTED CONTROL</h1>
-            <p className="text-xs text-slate-400 mt-1">Selecciona tu perfil ejecutivo para entrar</p>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              { id: 'miguel', label: 'Miguel', color: 'from-cyan-500 to-blue-600' },
-              { id: 'esteban', label: 'Esteban', color: 'from-emerald-500 to-teal-600' }
-            ].map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setLoginUser(s.id)}
-                className={`p-4 rounded-2xl border font-black btn-tactile ${
-                  loginUser === s.id
-                    ? `bg-gradient-to-br ${s.color} text-white border-white/30 shadow-lg scale-[1.02]`
-                    : 'bg-black/30 border-white/10 text-slate-400 hover:text-white'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-          <div>
-            <input
-              type="password"
-              value={loginPass}
-              onChange={(e) => setLoginPass(e.target.value)}
-              placeholder="Contraseña de acceso..."
-              className="w-full bg-black/40 border border-white/15 rounded-2xl px-4 py-3.5 text-sm outline-none focus:border-cyan-400 transition"
-              required
-            />
-            {loginErr && <p className="text-xs text-rose-400 mt-2 font-bold">{loginErr}</p>}
-          </div>
-          <button type="submit" className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 via-cyan-500 to-emerald-500 font-black text-sm text-white shadow-lg btn-tactile">
-            Acceder al Dashboard ({loginUser === 'miguel' ? 'Miguel' : 'Esteban'})
-          </button>
-        </form>
-      </div>
-    );
-  }
-
-  const panel = darkMode
-    ? 'bg-[#0d1323]/95 border border-slate-800/90 shadow-lg rounded-2xl dash-card'
-    : 'bg-white border border-slate-200 shadow-sm rounded-2xl dash-card';
-
-  const costeTotalCalc = (Number(calcCoste) || 0) + (Number(calcDestacar) || 0);
-  const calcNetoSim = (Number(calcOferta) || 0) - costeTotalCalc;
-  const calcRoiSim = costeTotalCalc > 0 ? (calcNetoSim / costeTotalCalc) * 100 : 0;
-
-  const navItems = [
-    { id: 'lotes', label: 'Mis Lotes', sub: `${misLotes.filter((l) => !l.archivado).length} activos`, icon: Package },
-    { id: 'caja', label: 'La Caja Global', sub: 'Métricas y socios', icon: LayoutDashboard },
-    { id: 'multicuentas', label: 'Multicuentas', sub: `${cuentas.length} perfiles DAC7`, icon: Smartphone },
-    { id: 'admin', label: 'Administración', sub: 'Backups y claves', icon: Shield }
-  ];
-
-  const sectionTitle =
-    activeTab === 'lotes'
-      ? selectedLote
-        ? selectedLote.nombre
-        : 'Mis Lotes e Inventario'
-      : activeTab === 'caja'
-      ? 'La Caja Global'
-      : activeTab === 'multicuentas'
-      ? 'Multicuentas DAC7'
-      : 'Administración';
-
-  return (
-    <div className={`min-h-screen flex ${darkMode ? 'bg-[#060913] text-white' : 'bg-slate-100 text-slate-900'}`}>
-      <MotionStyles />
-
-      {/* NOTIFICACIONES TOAST CENTRADAS EN MÓVIL / DERECHA EN PC */}
-      <div className="fixed top-3 inset-x-4 sm:inset-x-auto sm:right-4 z-[70] space-y-2 pointer-events-none flex flex-col items-center sm:items-end">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="pointer-events-auto px-4 py-2.5 rounded-2xl bg-[#0e1528]/95 border border-cyan-400/40 backdrop-blur-xl shadow-2xl flex items-center gap-2 text-xs font-bold text-white animate-toast"
-          >
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{t.msg}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* =====================================================================
-          MENÚ DESLIZANTE MÓVIL (DRAWER CON ENVÍOS, CALCULADORA, SALDO Y SALIR)
-      ====================================================================== */}
-      {mobileMenuOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
-          <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm animate-backdrop"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <div
-            className={`relative w-76 max-w-[84vw] h-full flex flex-col justify-between p-5 z-10 border-r animate-drawer ${
-              darkMode ? 'bg-[#090e1c] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-            }`}
-          >
-            <div className="space-y-5 overflow-y-auto">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center font-black text-white">
-                    V
-                  </div>
-                  <div>
-                    <div className="font-black text-sm">VINTED CONTROL</div>
-                    <div className="text-[11px] text-emerald-400 font-bold capitalize">Socio: {currentUser}</div>
-                  </div>
-                </div>
-                <button onClick={() => setMobileMenuOpen(false)} className="p-2 rounded-xl bg-white/5">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Tarjeta de Saldo Disponible en Móvil */}
-              <div className="p-4 rounded-2xl bg-gradient-to-br from-fuchsia-500/20 via-indigo-500/10 to-transparent border border-fuchsia-400/35">
-                <div className="text-[10px] font-black uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
-                  <CreditCard className="w-3.5 h-3.5" /> Mi Saldo Disponible
-                </div>
-                <div className="text-2xl font-black mt-1">
-                  <AnimatedCurrency value={resumenSocio.saldoTotal} />
-                </div>
-                <div className="text-xs text-slate-400 mt-0.5">
-                  Beneficio limpio: <strong className="text-emerald-400"><AnimatedCurrency value={resumenSocio.limpio} /></strong>
-                </div>
-              </div>
-
-              {/* Herramientas Operativas Rápidas para Móvil */}
-              <div className="space-y-2">
-                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 px-1">
-                  Herramientas Rápidas
-                </div>
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setVentaModal({ prod: null, quickMode: true });
-                    setQuickSearch('');
-                    setVCuentaId(cuentas[0]?.id || '');
-                    setVFecha(todayISO);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow btn-tactile"
-                >
-                  <Zap className="w-4 h-4" /> Registrar Venta Rápida
-                </button>
-
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setEnviosOpen(true);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center justify-between btn-tactile"
-                >
-                  <span className="flex items-center gap-2.5"><Truck className="w-4 h-4 text-amber-300" /> Cola de Envíos</span>
-                  <span className="px-2.5 py-0.5 rounded-lg bg-amber-400/20 text-amber-300 font-black">
-                    {enviosPendientes.length}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setCalcOpen(true);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center gap-2.5 btn-tactile"
-                >
-                  <Calculator className="w-4 h-4 text-violet-300" /> Calculadora de Regateos / ROI
-                </button>
-
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setSpotlightOpen(true);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center gap-2.5 btn-tactile"
-                >
-                  <Search className="w-4 h-4 text-cyan-300" /> Buscar Prenda o Talla
-                </button>
-              </div>
-
-              {/* Navegación Completa */}
-              <div className="space-y-1.5 pt-2 border-t border-white/10">
-                <div className="text-[10px] font-black uppercase tracking-widest text-slate-500 px-1 mb-1">
-                  Secciones
-                </div>
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => navigateWithTransition(item.id, null)}
-                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left text-xs font-black btn-tactile ${
-                        active ? 'bg-indigo-600 text-white' : 'text-slate-400'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" /> {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Ajustes y Cerrar Sesión en Móvil */}
-            <div className="pt-4 border-t border-white/10 grid grid-cols-2 gap-2">
-              <button
-                onClick={() => setDarkMode(!darkMode)}
-                className="py-2.5 px-3 rounded-xl bg-white/5 border border-white/10 text-xs font-bold flex items-center justify-center gap-1.5 btn-tactile"
-              >
-                {darkMode ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
-                {darkMode ? 'Claro' : 'Oscuro'}
-              </button>
-              <button
-                onClick={() => {
-                  localStorage.removeItem('vc_partner');
-                  setCurrentUser(null);
-                  setMobileMenuOpen(false);
-                }}
-                className="py-2.5 px-3 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-400/25 text-xs font-bold flex items-center justify-center gap-1.5 btn-tactile"
-              >
-                <LogOut className="w-4 h-4" /> Salir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          SIDEBAR LATERAL FIJO (SOLO ORDENADOR / TABLET HORIZONTAL)
-      ====================================================================== */}
-      <aside
-        className={`hidden md:flex md:w-64 lg:w-68 shrink-0 flex-col justify-between border-r sticky top-0 h-screen p-4 ${
-          darkMode ? 'bg-[#090e1c] border-slate-800/90' : 'bg-white border-slate-200'
-        }`}
-      >
-        <div className="space-y-5">
-          <div className="flex items-center gap-3 px-2 pt-1">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center font-black text-white text-lg shadow-md shadow-indigo-500/20">
-              V
-            </div>
-            <div>
-              <div className="font-black text-sm tracking-tight">VINTED CONTROL</div>
-              <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 font-bold">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Cloud Sync 60fps
-              </div>
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-fuchsia-500/15 via-indigo-500/10 to-transparent border border-fuchsia-400/30">
-            <div className="text-[10px] font-black uppercase tracking-wider text-fuchsia-300 flex items-center gap-1.5">
-              <CreditCard className="w-3.5 h-3.5" /> Mi Saldo Disponible
-            </div>
-            <div className="text-xl font-black text-white mt-1">
-              <AnimatedCurrency value={resumenSocio.saldoTotal} />
-            </div>
-            <div className="text-[11px] text-slate-400 mt-0.5">
-              Limpio lotes: <strong className="text-emerald-400"><AnimatedCurrency value={resumenSocio.limpio} /></strong>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <div className="px-2 text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-              Módulos Principales
-            </div>
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => navigateWithTransition(item.id, null)}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left btn-tactile ${
-                    active
-                      ? 'bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-md shadow-indigo-600/25'
-                      : 'text-slate-400 hover:bg-white/5 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-black leading-tight">{item.label}</div>
-                    <div className={`text-[10px] truncate ${active ? 'text-indigo-200' : 'text-slate-500'}`}>
-                      {item.sub}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-1.5 pt-3 border-t border-slate-800/80">
-            <div className="px-2 text-[10px] font-black uppercase tracking-widest text-slate-500 mb-2">
-              Operativa Rápida
-            </div>
-            <button
-              onClick={() => {
-                setVentaModal({ prod: null, quickMode: true });
-                setQuickSearch('');
-                setVCuentaId(cuentas[0]?.id || '');
-                setVFecha(todayISO);
-              }}
-              className="w-full py-2.5 px-3.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-emerald-500/15 btn-tactile"
-            >
-              <Zap className="w-4 h-4" /> Registrar Venta Rápida
-            </button>
-            <button
-              onClick={() => setEnviosOpen(true)}
-              className="w-full py-2 px-3.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold flex items-center justify-between btn-tactile"
-            >
-              <span className="flex items-center gap-2"><Truck className="w-4 h-4 text-amber-300" /> Cola de Envíos</span>
-              <span className="px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-300 text-[11px] font-black">
-                {enviosPendientes.length}
-              </span>
-            </button>
-            <button
-              onClick={() => setCalcOpen(true)}
-              className="w-full py-2 px-3.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold flex items-center gap-2 btn-tactile"
-            >
-              <Calculator className="w-4 h-4 text-violet-300" /> Calculadora ROI / Ofertas
-            </button>
-          </div>
-        </div>
-
-        <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-black uppercase text-sm ${
-              currentUser === 'miguel' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-            }`}>
-              {currentUser[0]}
-            </div>
-            <div className="truncate">
-              <div className="text-xs font-black capitalize">{currentUser}</div>
-              <div className="text-[10px] text-slate-500">Socio Ejecutivo</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <button onClick={() => setDarkMode(!darkMode)} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile">
-              {darkMode ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
-            </button>
-            <button
-              onClick={() => { localStorage.removeItem('vc_partner'); setCurrentUser(null); }}
-              className="p-2 rounded-lg bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 btn-tactile"
-              title="Cerrar sesión"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      {/* =====================================================================
-          ÁREA DE TRABAJO PRINCIPAL (ADAPTADA MÓVIL + ESCRITORIO)
-      ====================================================================== */}
-      <div className="flex-1 flex flex-col min-w-0 pb-28 md:pb-8">
-        <header
-          className={`sticky top-0 z-20 border-b px-3 sm:px-6 py-3 flex items-center justify-between gap-2 backdrop-blur-xl ${
-            darkMode ? 'bg-[#060913]/88 border-slate-800/90' : 'bg-white/90 border-slate-200'
-          }`}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* Botón Menú Hamburguesa en Móvil */}
-            <button
-              onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden relative p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile shrink-0"
-              aria-label="Abrir menú"
-            >
-              <Menu className="w-5 h-5 text-cyan-300" />
-              {enviosPendientes.length > 0 && (
-                <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
-                  {enviosPendientes.length}
-                </span>
-              )}
-            </button>
-
-            <div className="min-w-0">
-              <div className="hidden sm:block text-[10px] font-bold uppercase tracking-widest text-indigo-400">
-                Vinted Control ERP · Tiempo Real
-              </div>
-              <h1 className="text-base sm:text-xl font-black tracking-tight truncate">{sectionTitle}</h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              onClick={() => setSpotlightOpen(true)}
-              className="p-2 sm:px-3.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold flex items-center gap-2 text-slate-300 btn-tactile"
-            >
-              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-cyan-400" />
-              <span className="hidden sm:inline">Buscar modelo o talla...</span>
-              <kbd className="hidden lg:inline px-1.5 py-0.5 text-[10px] rounded bg-black/40 text-slate-400">Ctrl+K</kbd>
-            </button>
-
-            <button
-              onClick={() => {
-                setVentaModal({ prod: null, quickMode: true });
-                setQuickSearch('');
-                setVCuentaId(cuentas[0]?.id || '');
-                setVFecha(todayISO);
-              }}
-              className="md:hidden px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs flex items-center gap-1 shadow btn-tactile"
-            >
-              <Zap className="w-3.5 h-3.5" /> Venta
-            </button>
-
-            <button
-              onClick={() => setCalcOpen(true)}
-              className="md:hidden p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile"
-              title="Calculadora ROI"
-            >
-              <Calculator className="w-4 h-4 text-violet-300" />
-            </button>
-
-            <button onClick={() => setAlertsOpen(!alertsOpen)} className="relative p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile">
-              <Bell className="w-4 h-4 text-cyan-300" />
-              {alertas.length > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
-                  {alertas.length}
-                </span>
-              )}
-            </button>
-          </div>
-        </header>
-
-        {alertsOpen && (
-          <div className={`${panel} mx-3 sm:ml-auto sm:mr-6 mt-2 sm:max-w-md p-4 space-y-2 z-40 animate-view`}>
-            <div className="flex justify-between items-center">
-              <span className="font-black text-xs uppercase text-cyan-400">Centro de Alertas ({alertas.length})</span>
-              <button onClick={() => setAlertsOpen(false)}><X className="w-4 h-4" /></button>
-            </div>
-            {alertas.length === 0 ? (
-              <p className="text-xs text-slate-400">Todo al día. Sin alertas pendientes.</p>
-            ) : (
-              alertas.map((a, i) => <div key={i} className="text-xs p-2.5 rounded-xl bg-black/30 border border-white/5">{a}</div>)
-            )}
-          </div>
-        )}
-
-        <main className="p-3 sm:p-6 space-y-4 sm:space-y-5 max-w-[1440px] w-full mx-auto">
-          {viewSkeleton ? (
-            <WorkspaceSkeleton />
-          ) : activeTab === 'lotes' ? (
-            !selectedLote ? (
-              // =======================================================
-              // VISTA GENERAL DE MIS LOTES
-              // =======================================================
-              <div key="lotes-root" className="space-y-4 sm:space-y-5 animate-view">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-4">
-                  <div className={`${panel} p-4 sm:p-5 border-t-2 border-t-amber-400 animate-cascade`} style={{ animationDelay: '0ms' }}>
-                    <div className="text-xs font-black uppercase text-amber-300 mb-2.5">1. Mi Inversión y Break-Even</div>
-                    <table className="w-full text-xs sm:text-sm">
-                      <tbody className="divide-y divide-white/10">
-                        <tr>
-                          <td className="py-2 text-slate-400">Total Invertido</td>
-                          <td className="py-2 text-right font-black text-sm sm:text-base"><AnimatedCurrency value={resumenSocio.invertido} /></td>
-                        </tr>
-                        <tr>
-                          <td className="py-2 text-slate-400">Extras a Inversión</td>
-                          <td className="py-2 text-right font-bold text-violet-300"><AnimatedCurrency value={resumenSocio.extrasInversion} /></td>
-                        </tr>
-                        <tr>
-                          <td className="py-2 text-slate-400">Queda Break-Even</td>
-                          <td className="py-2 text-right font-black">
-                            {resumenSocio.invertido > resumenSocio.recolectado ? (
-                              <span className="text-amber-400">
-                                Faltan <AnimatedCurrency value={resumenSocio.invertido - resumenSocio.recolectado} />
-                              </span>
-                            ) : (
-                              <span className="text-emerald-400">0,00 € · ¡Recuperado!</span>
-                            )}
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className={`${panel} p-4 sm:p-5 border-t-2 border-t-cyan-400 animate-cascade`} style={{ animationDelay: '60ms' }}>
-                    <div className="text-xs font-black uppercase text-cyan-300 mb-2.5">2. Recolección y Beneficio</div>
-                    <table className="w-full text-xs sm:text-sm">
-                      <tbody className="divide-y divide-white/10">
-                        <tr>
-                          <td className="py-2 text-slate-400">Total Sacado (Ventas)</td>
-                          <td className="py-2 text-right font-black text-sm sm:text-base text-cyan-300"><AnimatedCurrency value={resumenSocio.recolectado} /></td>
-                        </tr>
-                        <tr>
-                          <td className="py-2 text-slate-400">Beneficio Limpio</td>
-                          <td className={`py-2 text-right font-black text-sm sm:text-base ${resumenSocio.limpio >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                            <AnimatedCurrency value={resumenSocio.limpio} />
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-2 text-slate-400">Proyección 100%</td>
-                          <td className="py-2 text-right font-bold text-violet-300"><AnimatedCurrency value={resumenSocio.proyeccion} /></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className={`${panel} p-4 sm:p-5 border-t-2 border-t-fuchsia-400 animate-cascade`} style={{ animationDelay: '120ms' }}>
-                    <div className="text-xs font-black uppercase text-fuchsia-300 mb-2.5">3. 💳 Mi Saldo Disponible</div>
-                    <table className="w-full text-xs sm:text-sm">
-                      <tbody className="divide-y divide-white/10">
-                        <tr>
-                          <td className="py-2 text-slate-400">Total Sacado con Zapas</td>
-                          <td className="py-2 text-right font-bold text-cyan-300"><AnimatedCurrency value={resumenSocio.recolectado} /></td>
-                        </tr>
-                        <tr>
-                          <td className="py-2 text-slate-400">Gastos / Compras del Saldo</td>
-                          <td className="py-2 text-right font-bold text-rose-400">-<AnimatedCurrency value={resumenSocio.gastosDelSaldo} /></td>
-                        </tr>
-                        <tr>
-                          <td className="py-2 font-black text-white">SALDO ACTUAL</td>
-                          <td className="py-2 text-right font-black text-base sm:text-lg text-fuchsia-300"><AnimatedCurrency value={resumenSocio.saldoTotal} /></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {lotesHuerfanos.length > 0 && (
-                  <div className={`${panel} p-4 border-amber-400/40 flex flex-wrap items-center justify-between gap-3`}>
-                    <span className="text-xs font-bold text-amber-300">
-                      Hay {lotesHuerfanos.length} lote(s) antiguos sin socio asignado.
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {lotesHuerfanos.map((lh) => (
-                        <button
-                          key={lh.id}
-                          onClick={() => {
-                            updateDoc(doc(db, 'lotes', lh.id), { propietario: currentUser, creadoPor: currentUser });
-                            notify(`Lote "${lh.nombre}" asignado a tu perfil`);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-black text-xs btn-tactile"
-                        >
-                          Asignarme "{lh.nombre}"
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {gastosSinLote.length > 0 && lotes.length > 0 && (
-                  <div className={`${panel} p-4 border-violet-400/40 space-y-2`}>
-                    <div className="text-xs font-black uppercase text-violet-300">
-                      Gastos antiguos sin lote asignado — Elige a qué lote van:
-                    </div>
-                    {gastosSinLote.map((g) => (
-                      <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 bg-black/30 px-3.5 py-2 rounded-xl text-xs">
-                        <span><strong>{g.concepto}</strong> ({fmt(g.importe)})</span>
-                        <select
-                          defaultValue=""
-                          onChange={(e) => {
-                            const lid = e.target.value;
-                            const lObj = lotes.find((x) => x.id === lid);
-                            if (lid && lObj) {
-                              updateDoc(doc(db, 'gastos_generales', g.id), { loteId: lid, loteNombre: lObj.nombre, destino: g.destino || 'inversion' });
-                              notify(`Gasto vinculado a ${lObj.nombre}`);
-                            }
-                          }}
-                          className="bg-[#0d1326] border border-violet-400/40 rounded-lg px-2.5 py-1.5 text-xs font-bold"
-                        >
-                          <option value="" disabled>Asignar a lote...</option>
-                          {lotes.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className={`${panel} p-3.5 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3`}>
-                  <div className="grid grid-cols-2 md:flex bg-black/30 p-1 rounded-xl border border-white/5">
-                    <button onClick={() => setLoteSubTab('activos')} className={`py-2 md:py-1.5 px-4 rounded-lg text-xs font-bold btn-tactile ${loteSubTab === 'activos' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}>
-                      Activos ({misLotes.filter((l) => !l.archivado).length})
-                    </button>
-                    <button onClick={() => setLoteSubTab('archivados')} className={`py-2 md:py-1.5 px-4 rounded-lg text-xs font-bold btn-tactile ${loteSubTab === 'archivados' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'}`}>
-                      Archivados ({misLotes.filter((l) => l.archivado).length})
-                    </button>
-                  </div>
-
-                  <form onSubmit={crearLote} className="flex w-full md:w-auto gap-2">
-                    <input
-                      placeholder="Nombre del nuevo lote..."
-                      value={nuevoLoteNombre}
-                      onChange={(e) => setNuevoLoteNombre(e.target.value)}
-                      className="flex-1 md:w-72 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 md:py-2 text-xs outline-none focus:border-indigo-400"
-                    />
-                    <button type="submit" disabled={busyAction} className="px-4 py-2.5 md:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs flex items-center gap-1.5 shrink-0 btn-tactile">
-                      <Plus className="w-4 h-4" /> {busyAction ? '...' : 'Crear'}
-                    </button>
-                  </form>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {misLotes
-                    .filter((l) => (loteSubTab === 'archivados' ? l.archivado : !l.archivado))
-                    .map((l, idx) => {
-                      const m = calcularMetricasLote(l);
-                      const superado = m.recolectado >= m.invertidoTotal && m.invertidoTotal > 0;
-                      return (
-                        <div
-                          key={l.id}
-                          onClick={() => navigateWithTransition('lotes', l.id)}
-                          className={`${panel} p-4 sm:p-5 cursor-pointer active:scale-[0.99] hover:border-indigo-500/60 space-y-4 animate-cascade`}
-                          style={{ animationDelay: `${idx * 55}ms` }}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
-                                  [{String(l.creadoPor || l.propietario || 'M')[0].toUpperCase()}] {l.creadoPor || l.propietario}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/30">
-                                  💳 Saldo: {fmt(m.saldoActual)}
-                                </span>
-                              </div>
-                              <h3 className="text-lg font-black mt-2 truncate">{l.nombre}</h3>
-                            </div>
-                            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black shrink-0 ${superado ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
-                              {superado ? '🔥 OK' : '⏳ CURSO'}
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-4 gap-1.5 text-center">
-                            <div className="p-2 rounded-xl bg-black/25">
-                              <div className="text-[9px] text-slate-400 uppercase font-bold">Inv.</div>
-                              <div className="font-black text-[11px] sm:text-xs mt-0.5">{fmt(m.invertidoTotal)}</div>
-                            </div>
-                            <div className="p-2 rounded-xl bg-cyan-500/10">
-                              <div className="text-[9px] text-cyan-300 uppercase font-bold">Sacado</div>
-                              <div className="font-black text-[11px] sm:text-xs text-cyan-300 mt-0.5">{fmt(m.recolectado)}</div>
-                            </div>
-                            <div className="p-2 rounded-xl bg-emerald-500/10">
-                              <div className="text-[9px] text-emerald-300 uppercase font-bold">Limpio</div>
-                              <div className="font-black text-[11px] sm:text-xs text-emerald-400 mt-0.5">{fmt(m.limpioReal)}</div>
-                            </div>
-                            <div className="p-2 rounded-xl bg-fuchsia-500/10">
-                              <div className="text-[9px] text-fuchsia-300 uppercase font-bold">Saldo</div>
-                              <div className="font-black text-[11px] sm:text-xs text-fuchsia-300 mt-0.5">{fmt(m.saldoActual)}</div>
-                            </div>
-                          </div>
-
-                          <div>
-                            <div className="flex justify-between text-[11px] font-semibold text-slate-400 mb-1">
-                              <span>{m.faltaBreakEven > 0 ? `Faltan ${fmt(m.faltaBreakEven)}` : `¡+${fmt(m.limpioReal)} limpios!`}</span>
-                              <span>{m.udsVendidas}/{m.udsCompradas} uds</span>
-                            </div>
-                            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full shimmer-bar transition-all duration-700 ${superado ? 'bg-gradient-to-r from-emerald-500 to-cyan-400' : 'bg-gradient-to-r from-indigo-500 to-cyan-400'}`}
-                                style={{ width: `${Math.min(100, m.breakEvenPct)}%` }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            ) : (
-              // =======================================================
-              // INTERIOR DEL LOTE (TARJETAS TÁCTILES EN MÓVIL + TABLA EN PC)
-              // =======================================================
-              (() => {
-                const m = calcularMetricasLote(selectedLote);
-                const superado = m.recolectado >= m.invertidoTotal && m.invertidoTotal > 0;
-                const ventasDelLote = ventas.filter((v) => v.loteId === selectedLote.id);
-
-                const staleCount = m.prods.filter((p) => {
-                  const st = ventasPorProd[p.id]?.uds || 0;
-                  if ((Number(p.unidadesCompradas) || 0) - st <= 0) return false;
-                  const ref = p.lastRelistAt || p.creadoEn;
-                  return ref && Math.floor((Date.now() - new Date(ref).getTime()) / 86400000) >= 12;
-                }).length;
-
-                const filteredProds = m.prods.filter((p) => {
-                  const matchText = String(p.nombre || '').toLowerCase().includes(loteSearch.toLowerCase());
-                  if (!matchText) return false;
-                  if (!onlyStale) return true;
-                  const st = ventasPorProd[p.id]?.uds || 0;
-                  if ((Number(p.unidadesCompradas) || 0) - st <= 0) return false;
-                  const ref = p.lastRelistAt || p.creadoEn;
-                  return ref && Math.floor((Date.now() - new Date(ref).getTime()) / 86400000) >= 12;
-                });
-
-                return (
-                  <div key={`lote-${selectedLote.id}`} className="space-y-4 sm:space-y-5 animate-view">
-                    {/* CABECERA DEL LOTE ADAPTADA A MÓVIL */}
-                    <div className={`${panel} p-4 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
-                      <div className="flex items-center justify-between sm:justify-start gap-2.5">
-                        <button onClick={() => navigateWithTransition('lotes', null)} className="px-3.5 py-2 sm:py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold flex items-center gap-1.5 btn-tactile shrink-0">
-                          <ArrowLeft className="w-4 h-4" /> Volver
-                        </button>
-                        {renamingLote ? (
-                          <div className="flex items-center gap-2 flex-1">
-                            <input value={tempLoteName} onChange={(e) => setTempLoteName(e.target.value)} className="w-full bg-black/40 border border-cyan-400 rounded-lg px-3 py-1.5 text-sm font-black" />
-                            <button
-                              onClick={async () => {
-                                if (tempLoteName.trim()) {
-                                  await updateDoc(doc(db, 'lotes', selectedLote.id), { nombre: tempLoteName.trim() });
-                                  notify('Nombre actualizado');
-                                }
-                                setRenamingLote(false);
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs btn-tactile"
-                            >
-                              OK
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 min-w-0">
-                            <h2 className="text-base sm:text-xl font-black truncate">{selectedLote.nombre}</h2>
-                            <button onClick={() => setRenamingLote(true)} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile shrink-0"><Edit3 className="w-3.5 h-3.5 text-slate-400" /></button>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
-                        <div className="flex items-center gap-1.5 bg-black/30 px-3 py-1.5 rounded-xl border border-white/10">
-                          <span className="text-[11px] text-slate-400">Envío €:</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={envioProvInput}
-                            onChange={(e) => setEnvioProvInput(e.target.value)}
-                            className="w-14 bg-black/40 border border-white/10 rounded-lg px-1.5 py-1 font-black text-xs text-center"
-                          />
-                          <button
-                            onClick={() => {
-                              updateDoc(doc(db, 'lotes', selectedLote.id), { gastoEnvioProveedor: Number(envioProvInput) || 0 });
-                              notify('Envío guardado');
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold text-xs btn-tactile"
-                          >
-                            OK
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={selectedLote.propietario || currentUser}
-                            onChange={(e) => {
-                              updateDoc(doc(db, 'lotes', selectedLote.id), { propietario: e.target.value });
-                              notify(`Socio: ${e.target.value}`);
-                            }}
-                            className="bg-[#0d1326] border border-white/15 rounded-xl px-2.5 py-2 text-xs font-bold"
-                          >
-                            <option value="miguel">Miguel</option>
-                            <option value="esteban">Esteban</option>
-                          </select>
-
-                          <button
-                            onClick={() => {
-                              updateDoc(doc(db, 'lotes', selectedLote.id), { archivado: !selectedLote.archivado });
-                              notify(selectedLote.archivado ? 'Lote reactivado' : 'Lote archivado');
-                            }}
-                            className="p-2 rounded-xl bg-white/5 border border-white/10 btn-tactile"
-                          >
-                            <Archive className="w-4 h-4 text-slate-300" />
-                          </button>
-
-                          <button
-                            onClick={async () => {
-                              if (!window.confirm(`¿Eliminar lote "${selectedLote.nombre}"?`)) return;
-                              await deleteDoc(doc(db, 'lotes', selectedLote.id));
-                              notify('Lote eliminado', 'info');
-                              navigateWithTransition('lotes', null);
-                            }}
-                            className="p-2 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-400/25 btn-tactile"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* LOS 3 CUADROS FINANCIEROS DEL LOTE */}
-                    <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5 sm:gap-4">
-                      <div className={`${panel} overflow-hidden border-t-2 ${superado ? 'border-t-emerald-400' : 'border-t-amber-400'} animate-cascade`} style={{ animationDelay: '0ms' }}>
-                        <div className="px-4 py-3 bg-white/[0.02] border-b border-white/10 flex justify-between items-center">
-                          <span className="text-xs font-black uppercase text-amber-300">1. Inversión y Break-Even</span>
-                          <span className="text-xs font-black text-cyan-300">{m.breakEvenPct.toFixed(1)}%</span>
-                        </div>
-                        <table className="w-full text-xs sm:text-sm">
-                          <tbody className="divide-y divide-white/10">
-                            <tr>
-                              <td className="py-2.5 px-4 text-slate-400">Prendas + Envío</td>
-                              <td className="py-2.5 px-4 text-right font-bold"><AnimatedCurrency value={m.invPrendas + m.envio} /></td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 px-4 text-violet-300 font-semibold">Extras a Inversión ({m.gastosInversionLista.length})</td>
-                              <td className="py-2.5 px-4 text-right font-black text-violet-300"><AnimatedCurrency value={m.extrasInversion} /></td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 px-4 font-black">Total Invertido</td>
-                              <td className="py-2.5 px-4 text-right font-black text-sm sm:text-base"><AnimatedCurrency value={m.invertidoTotal} /></td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 px-4 text-slate-400 font-bold">Queda Break-Even</td>
-                              <td className="py-2.5 px-4 text-right font-black">
-                                {m.faltaBreakEven > 0 ? (
-                                  <span className="text-amber-400">Faltan <AnimatedCurrency value={m.faltaBreakEven} /></span>
-                                ) : (
-                                  <span className="text-emerald-400">0,00 € (¡Conseguido!)</span>
-                                )}
-                              </td>
-                            </tr>
-                            <tr className="bg-black/20">
-                              <td colSpan={2} className="py-2.5 px-4">
-                                <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
-                                  <div
-                                    className={`h-full rounded-full shimmer-bar transition-all duration-700 ${superado ? 'bg-gradient-to-r from-emerald-500 to-cyan-400' : 'bg-gradient-to-r from-amber-500 to-cyan-400'}`}
-                                    style={{ width: `${Math.min(100, m.breakEvenPct)}%` }}
-                                  />
-                                </div>
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-
-                      <div className={`${panel} overflow-hidden border-t-2 border-t-cyan-400 animate-cascade`} style={{ animationDelay: '60ms' }}>
-                        <div className="px-4 py-3 bg-white/[0.02] border-b border-white/10 flex justify-between items-center">
-                          <span className="text-xs font-black uppercase text-cyan-300">2. Recolección y Beneficio</span>
-                          <span className="text-xs font-black text-cyan-300">ROI: {m.roi.toFixed(1)}%</span>
-                        </div>
-                        <table className="w-full text-xs sm:text-sm">
-                          <tbody className="divide-y divide-white/10">
-                            <tr>
-                              <td className="py-2.5 px-4 text-slate-400">Total Recolectado ({m.udsVendidas}/{m.udsCompradas})</td>
-                              <td className="py-2.5 px-4 text-right font-black text-sm sm:text-base text-cyan-300"><AnimatedCurrency value={m.recolectado} /></td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 px-4 text-slate-400">Total Invertido Restado</td>
-                              <td className="py-2.5 px-4 text-right font-bold text-rose-400">-<AnimatedCurrency value={m.invertidoTotal} /></td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 px-4 font-black">Beneficio Obtenido</td>
-                              <td className={`py-2.5 px-4 text-right font-black text-sm sm:text-base ${m.limpioReal >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                                <AnimatedCurrency value={m.limpioReal} />
-                              </td>
-                            </tr>
-                            <tr>
-                              <td className="py-2.5 px-4 text-xs font-bold text-violet-300">Proyección al 100% ({m.udsStock} disp.)</td>
-                              <td className="py-2.5 px-4 text-right font-black text-violet-300"><AnimatedCurrency value={m.proyeccion100} /></td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-
-                      <div className={`${panel} overflow-hidden border-t-2 border-t-fuchsia-400 flex flex-col justify-between animate-cascade`} style={{ animationDelay: '120ms' }}>
-                        <div>
-                          <div className="px-4 py-3 bg-fuchsia-500/10 border-b border-fuchsia-400/20 flex justify-between items-center">
-                            <span className="text-xs font-black uppercase text-fuchsia-300">💳 3. SALDO DEL LOTE</span>
-                            <span className="px-2 py-0.5 rounded text-[10px] font-black bg-fuchsia-500/20 text-fuchsia-200">Liquidez Real</span>
-                          </div>
-                          <table className="w-full text-xs sm:text-sm">
-                            <tbody className="divide-y divide-white/10">
-                              <tr>
-                                <td className="py-2.5 px-4 text-slate-400">Total Sacado con Zapatillas</td>
-                                <td className="py-2.5 px-4 text-right font-black text-cyan-300"><AnimatedCurrency value={m.recolectado} /></td>
-                              </tr>
-                              <tr>
-                                <td className="py-2.5 px-4 text-rose-300">Gastos / Compras del Saldo ({m.gastosSaldoLista.length})</td>
-                                <td className="py-2.5 px-4 text-right font-black text-rose-400">-<AnimatedCurrency value={m.gastosDelSaldo} /></td>
-                              </tr>
-                              <tr className="bg-fuchsia-500/10">
-                                <td className="py-3.5 px-4 font-black text-white">SALDO DISPONIBLE</td>
-                                <td className={`py-3.5 px-4 text-right font-black text-lg sm:text-xl ${m.saldoActual >= 0 ? 'text-fuchsia-300' : 'text-rose-400'}`}>
-                                  <AnimatedCurrency value={m.saldoActual} />
-                                </td>
-                              </tr>
-                            </tbody>
-                          </table>
-                        </div>
-                        <div className="px-4 py-2.5 bg-black/25 border-t border-white/10 flex justify-between items-center gap-2">
-                          <span className="text-[11px] text-slate-400">¿Gasto rápido con tu saldo?</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExDestino('saldo');
-                              setExCat('compra_rapida');
-                              if (!exConcepto) setExConcepto('Compra rápida');
-                              document.getElementById('gastos-extra-box')?.scrollIntoView({ behavior: 'smooth' });
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-black shrink-0 btn-tactile"
-                          >
-                            - Restar al Saldo
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* MÓDULO DE GASTOS EXTRA (ELEGIR A INVERSIÓN VS AL SALDO) */}
-                    <div id="gastos-extra-box" className={`${panel} p-4 sm:p-5 space-y-3`}>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <h3 className="text-xs font-black uppercase tracking-wider text-violet-300 flex items-center gap-2">
-                          <Sparkles className="w-4 h-4 shrink-0" /> Gastos Extra (A Inversión o al Saldo)
-                        </h3>
-                        <div className="flex flex-wrap gap-1.5">
-                          {CATS_EXTRA_LOTE.map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => {
-                                setExCat(c.id);
-                                setExDestino(c.defaultDestino);
-                                if (!exConcepto) setExConcepto(c.label.replace(/^[^\s]+\s/, ''));
-                              }}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border btn-tactile ${c.badge}`}
-                            >
-                              + {c.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <form onSubmit={guardarGastoExtraLote} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-                        <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-2 bg-black/40 p-1 rounded-xl border border-white/10">
-                          <button
-                            type="button"
-                            onClick={() => setExDestino('inversion')}
-                            className={`py-2 sm:py-1.5 px-2 rounded-lg text-xs font-black btn-tactile ${exDestino === 'inversion' ? 'bg-violet-600 text-white shadow' : 'text-slate-400'}`}
-                          >
-                            📈 A Inversión
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setExDestino('saldo')}
-                            className={`py-2 sm:py-1.5 px-2 rounded-lg text-xs font-black btn-tactile ${exDestino === 'saldo' ? 'bg-fuchsia-600 text-white shadow' : 'text-slate-400'}`}
-                          >
-                            💳 Al Saldo
-                          </button>
-                        </div>
-
-                        <input
-                          placeholder={exDestino === 'saldo' ? 'Concepto compra con saldo...' : 'Concepto gasto inversión (ej: Destacar)...'}
-                          value={exConcepto}
-                          onChange={(e) => setExConcepto(e.target.value)}
-                          required
-                          className="sm:col-span-2 lg:col-span-4 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 sm:py-2 text-xs outline-none focus:border-violet-400"
-                        />
-                        <input
-                          type="number"
-                          step="0.01"
-                          placeholder="Importe €"
-                          value={exImporte}
-                          onChange={(e) => setExImporte(e.target.value)}
-                          required
-                          className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs font-bold"
-                        />
-                        <input
-                          type="date"
-                          value={exFecha}
-                          onChange={(e) => setExFecha(e.target.value)}
-                          className="lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs"
-                        />
-                        <button
-                          type="submit"
-                          disabled={busyAction}
-                          className={`sm:col-span-2 lg:col-span-1 py-2.5 sm:py-2 px-3 rounded-xl text-white font-black text-xs btn-tactile ${exDestino === 'saldo' ? 'bg-fuchsia-600 hover:bg-fuchsia-500' : 'bg-violet-600 hover:bg-violet-500'}`}
-                        >
-                          {editingExtraId ? 'Guardar' : '+ Añadir'}
-                        </button>
-                      </form>
-
-                      {m.gastosLoteLista.length > 0 && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 max-h-52 overflow-y-auto pr-1">
-                          {m.gastosLoteLista.map((gd) => {
-                            const esSaldo = gd.destino === 'saldo';
-                            return (
-                              <div key={gd.id} className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-black/25 border border-white/5 text-xs">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => cambiarDestinoRapido(gd)}
-                                    className={`px-2 py-1 rounded-lg font-black border shrink-0 text-[10px] btn-tactile ${
-                                      esSaldo ? 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-400/40' : 'bg-violet-500/20 text-violet-300 border-violet-400/40'
-                                    }`}
-                                  >
-                                    {esSaldo ? '💳 Saldo' : '📈 Inversión'}
-                                  </button>
-                                  <span className="font-bold truncate">{gd.concepto}</span>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <span className="font-black text-rose-400">-{fmt(gd.importe)}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingExtraId(gd.id);
-                                      setExConcepto(gd.concepto || '');
-                                      setExImporte(String(gd.importe || ''));
-                                      setExDestino(gd.destino || 'inversion');
-                                      setExFecha((gd.fecha || todayISO).slice(0, 10));
-                                    }}
-                                    className="p-1"
-                                  >
-                                    <Edit3 className="w-4 h-4 text-cyan-300" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (window.confirm('¿Eliminar este gasto?')) {
-                                        await deleteDoc(doc(db, 'gastos_generales', gd.id));
-                                        notify('Gasto eliminado', 'info');
-                                      }
-                                    }}
-                                    className="p-1"
-                                  >
-                                    <Trash2 className="w-4 h-4 text-rose-400" />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* ALTA DE STOCK ADAPTADA A MÓVIL */}
-                    <form onSubmit={crearProducto} className={`${panel} p-4 sm:p-5 space-y-3`}>
-                      <div className="flex justify-between items-center">
-                        <span className="text-xs font-black uppercase tracking-wider text-indigo-300">+ Alta de Stock en Lote</span>
-                        <button type="button" onClick={() => setShowPlantillaFields(!showPlantillaFields)} className="px-3 py-1.5 rounded-lg bg-white/5 text-xs font-bold btn-tactile">
-                          + Plantilla Vinted
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-                        <label className="col-span-2 lg:col-span-2 px-3 py-2.5 sm:py-2 rounded-xl bg-black/35 border border-white/15 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
-                          <Upload className="w-4 h-4 text-indigo-300" /> {pFoto ? 'Foto Lista ✓' : 'Subir Foto'}
-                          <input type="file" accept="image/*" className="hidden" onChange={async (e) => { if (e.target.files?.[0]) setPFoto(await compressImg(e.target.files[0])); }} />
-                        </label>
-                        <input placeholder="Modelo (ej. Nike Vomero 5)" value={pNombre} onChange={(e) => setPNombre(e.target.value)} required className="col-span-2 lg:col-span-3 bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 sm:py-2 text-xs" />
-                        <input placeholder="Tallas (ej. 41:2, 42:3)" value={pTallas} onChange={(e) => setPTallas(e.target.value)} className="col-span-1 lg:col-span-2 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs" />
-                        <input type="number" min="1" placeholder="Uds" value={pUds} onChange={(e) => setPUds(e.target.value)} className="col-span-1 lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-2.5 py-2.5 sm:py-2 text-xs text-center" />
-                        <input type="number" step="0.01" placeholder="Compra €" value={pCoste} onChange={(e) => setPCoste(e.target.value)} required className="col-span-1 lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs" />
-                        <input type="number" step="0.01" placeholder="Venta €" value={pVentaObj} onChange={(e) => setPVentaObj(e.target.value)} required className="col-span-1 lg:col-span-1 bg-black/35 border border-white/15 rounded-xl px-3 py-2.5 sm:py-2 text-xs" />
-                        <button type="submit" disabled={busyAction} className="col-span-2 lg:col-span-2 py-2.5 sm:py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs btn-tactile">
-                          {busyAction ? 'Subiendo...' : '+ Añadir Stock'}
-                        </button>
-                      </div>
-                      {showPlantillaFields && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 animate-view">
-                          <input placeholder="Título anuncio Vinted..." value={pTituloVinted} onChange={(e) => setPTituloVinted(e.target.value)} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
-                          <input placeholder="Descripción anuncio Vinted..." value={pDescVinted} onChange={(e) => setPDescVinted(e.target.value)} className="bg-black/35 border border-white/15 rounded-xl px-3.5 py-2.5 text-xs" />
-                        </div>
-                      )}
-                    </form>
-
-                    {/* INVENTARIO + HISTORIAL */}
-                    <div className="grid grid-cols-1 2xl:grid-cols-12 gap-4 sm:gap-5">
-                      <div className={`${panel} 2xl:col-span-8 p-4 sm:p-5 space-y-3.5`}>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2 flex-1">
-                            <input
-                              placeholder="Filtrar artículo..."
-                              value={loteSearch}
-                              onChange={(e) => setLoteSearch(e.target.value)}
-                              className="bg-black/35 border border-white/10 rounded-xl px-3.5 py-2 sm:py-1.5 text-xs outline-none flex-1 sm:flex-initial sm:w-52 focus:border-cyan-400"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setOnlyStale(!onlyStale)}
-                              className={`px-3 py-2 sm:py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 btn-tactile ${
-                                onlyStale ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-black/25 text-slate-400 border-white/10'
-                              }`}
-                            >
-                              <Clock className="w-3.5 h-3.5" /> +12d ({staleCount})
-                            </button>
-                          </div>
-                          <span className="text-xs text-slate-400 font-bold">{filteredProds.length} modelos</span>
-                        </div>
-
-                        {/* =====================================================
-                            VISTA MÓVIL NATIVA: TARJETAS TÁCTILES DE ZAPATILLAS
-                        ====================================================== */}
-                        <div className="md:hidden space-y-3">
-                          {filteredProds.map((p, idx) => {
-                            const comp = Number(p.unidadesCompradas) || 0;
-                            const st = ventasPorProd[p.id] || { uds: 0, ingresado: 0 };
-                            const stock = Math.max(0, comp - st.uds);
-                            const refDate = p.lastRelistAt || p.creadoEn;
-                            const diasSinMov = refDate ? Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000) : 0;
-                            const estancado = stock > 0 && diasSinMov >= 12;
-
-                            return (
-                              <div
-                                key={p.id}
-                                className="p-3.5 rounded-2xl bg-black/30 border border-white/10 space-y-3 animate-cascade"
-                                style={{ animationDelay: `${Math.min(idx * 35, 280)}ms` }}
-                              >
-                                <div className="flex items-start justify-between gap-3">
-                                  <div className="flex items-center gap-3 min-w-0">
-                                    {p.foto ? (
-                                      <img src={p.foto} alt="" className="w-14 h-14 rounded-xl object-cover border border-white/15 shrink-0" />
-                                    ) : (
-                                      <div className="w-14 h-14 rounded-xl bg-white/5 flex items-center justify-center text-[10px] text-slate-500 shrink-0">IMG</div>
-                                    )}
-                                    <div className="min-w-0">
-                                      <div className="font-black text-sm leading-snug break-words">{p.nombre}</div>
-                                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                        <button
-                                          onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })}
-                                          className="text-[11px] font-bold text-slate-400 bg-white/5 px-2 py-0.5 rounded-md"
-                                        >
-                                          Comp: {comp} · Vend: {st.uds} ✏️
-                                        </button>
-                                        {estancado && (
-                                          <button
-                                            onClick={() => {
-                                              updateDoc(doc(db, 'productos', p.id), { lastRelistAt: new Date().toISOString() });
-                                              notify('Marcado como resubido hoy');
-                                            }}
-                                            className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 text-[10px] font-black"
-                                          >
-                                            🕒 +{diasSinMov}d · Resubir
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-                                  <span className={`px-2.5 py-1 rounded-full text-xs font-black shrink-0 ${stock > 0 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-500/20 text-rose-400'}`}>
-                                    {stock > 0 ? `${stock} disp` : '0'}
-                                  </span>
-                                </div>
-
-                                {/* Chips de Tallas Grandes para el Pulgar */}
-                                {Object.keys(p.tallas || {}).length > 0 && (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {Object.entries(p.tallas).map(([t, q]) => (
-                                      <button
-                                        key={t}
-                                        disabled={Number(q) <= 0}
-                                        onClick={() => abrirVenta(p, t)}
-                                        className={`px-3 py-1.5 rounded-xl text-xs font-black border btn-tactile ${
-                                          Number(q) > 0
-                                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/35'
-                                            : 'bg-white/5 text-slate-600 border-white/5 line-through'
-                                        }`}
-                                      >
-                                        Talla {t}: {q}
-                                      </button>
-                                    ))}
-                                  </div>
-                                )}
-
-                                {/* Mini Resumen Económico de la Prenda */}
-                                <div className="grid grid-cols-3 gap-2 text-center bg-black/25 p-2 rounded-xl border border-white/5 text-xs">
-                                  <div>
-                                    <div className="text-[10px] text-slate-500">Coste</div>
-                                    <div className="font-bold">{fmt(p.precioCompra)}</div>
-                                  </div>
-                                  <div>
-                                    <div className="text-[10px] text-slate-500">Objetivo</div>
-                                    <div className="font-black text-white">{fmt(p.precioVentaObjetivo)}</div>
-                                  </div>
-                                  <div>
-                                    <div className="text-[10px] text-cyan-400">Ingresado</div>
-                                    <div className="font-black text-cyan-300">{fmt(st.ingresado)}</div>
-                                  </div>
-                                </div>
-
-                                {/* Botonera Táctil Móvil */}
-                                <div className="flex items-center gap-2 pt-0.5">
-                                  {stock > 0 ? (
-                                    <button
-                                      onClick={() => abrirVenta(p)}
-                                      className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 text-slate-950 font-black text-xs shadow btn-tactile"
-                                    >
-                                      ⚡ Vender
-                                    </button>
-                                  ) : (
-                                    <div className="flex-1 py-2.5 rounded-xl bg-white/5 text-slate-500 font-bold text-xs text-center">
-                                      Agotado
-                                    </div>
-                                  )}
-                                  <button onClick={() => setPlantillaModal(p)} className="p-2.5 rounded-xl bg-white/5 border border-white/10 btn-tactile" title="Plantilla"><Copy className="w-4 h-4" /></button>
-                                  <button onClick={() => duplicarProducto(p)} className="p-2.5 rounded-xl bg-white/5 border border-white/10 btn-tactile" title="Duplicar"><Plus className="w-4 h-4" /></button>
-                                  <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="p-2.5 rounded-xl bg-cyan-500/15 border border-cyan-400/25 btn-tactile"><Edit3 className="w-4 h-4 text-cyan-300" /></button>
-                                  <button
-                                    onClick={async () => {
-                                      if (window.confirm(`¿Borrar "${p.nombre}"?`)) {
-                                        await deleteDoc(doc(db, 'productos', p.id));
-                                        notify('Prenda eliminada', 'info');
-                                      }
-                                    }}
-                                    className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/25 btn-tactile"
-                                  >
-                                    <Trash2 className="w-4 h-4 text-rose-400" />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {/* =====================================================
-                            VISTA ESCRITORIO: TABLA ERP COMPLETA DE 7 COLUMNAS
-                        ====================================================== */}
-                        <div className="hidden md:block overflow-x-auto">
-                          <table className="w-full text-xs text-left">
-                            <thead className="uppercase text-slate-400 border-b border-white/10">
-                              <tr>
-                                <th className="py-2.5 px-2">Artículo / Tallas</th>
-                                <th className="py-2.5 px-2">Coste</th>
-                                <th className="py-2.5 px-2">Obj.</th>
-                                <th className="py-2.5 px-2 text-center">Comp/Vend</th>
-                                <th className="py-2.5 px-2 text-center">Stock</th>
-                                <th className="py-2.5 px-2">Ingresado</th>
-                                <th className="py-2.5 px-2 text-right">Acciones</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-white/5">
-                              {filteredProds.map((p, idx) => {
-                                const comp = Number(p.unidadesCompradas) || 0;
-                                const st = ventasPorProd[p.id] || { uds: 0, ingresado: 0 };
-                                const stock = Math.max(0, comp - st.uds);
-                                const refDate = p.lastRelistAt || p.creadoEn;
-                                const diasSinMov = refDate ? Math.floor((Date.now() - new Date(refDate).getTime()) / 86400000) : 0;
-                                const estancado = stock > 0 && diasSinMov >= 12;
-
-                                return (
-                                  <tr key={p.id} className="hover:bg-white/5 transition-colors animate-cascade" style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
-                                    <td className="py-3 px-2">
-                                      <div className="flex items-center gap-2.5">
-                                        {p.foto ? (
-                                          <img src={p.foto} alt="" className="w-10 h-10 rounded-xl object-cover border border-white/10 hover:scale-110 transition-transform" />
-                                        ) : (
-                                          <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-[10px] text-slate-500">IMG</div>
-                                        )}
-                                        <div>
-                                          <div className="font-black text-sm flex items-center gap-1.5">
-                                            {p.nombre}
-                                            {estancado && (
-                                              <button
-                                                onClick={() => {
-                                                  updateDoc(doc(db, 'productos', p.id), { lastRelistAt: new Date().toISOString() });
-                                                  notify(`Temporizador de "${p.nombre}" reiniciado`);
-                                                }}
-                                                className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black btn-tactile"
-                                              >
-                                                🕒 +{diasSinMov}d
-                                              </button>
-                                            )}
-                                          </div>
-                                          <div className="flex flex-wrap gap-1 mt-1">
-                                            {Object.entries(p.tallas || {}).map(([t, q]) => (
-                                              <button
-                                                key={t}
-                                                disabled={Number(q) <= 0}
-                                                onClick={() => abrirVenta(p, t)}
-                                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border btn-tactile ${
-                                                  Number(q) > 0 ? 'bg-cyan-500/15 text-cyan-300 border-cyan-400/30 hover:bg-cyan-500/25' : 'bg-white/5 text-slate-500 line-through'
-                                                }`}
-                                              >
-                                                {t}:{q}
-                                              </button>
-                                            ))}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </td>
-                                    <td className="py-3 px-2">{fmt(p.precioCompra)}</td>
-                                    <td className="py-3 px-2 font-bold">{fmt(p.precioVentaObjetivo)}</td>
-                                    <td className="py-3 px-2 text-center">
-                                      <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="font-black hover:text-cyan-300 transition">
-                                        {comp}/{st.uds} ✏️
-                                      </button>
-                                    </td>
-                                    <td className="py-3 px-2 text-center">
-                                      <span className={`px-2 py-0.5 rounded-full font-black ${stock > 0 ? 'bg-cyan-500/20 text-cyan-300' : 'bg-rose-500/20 text-rose-400'}`}>
-                                        {stock}
-                                      </span>
-                                    </td>
-                                    <td className="py-3 px-2 font-black text-cyan-400">{fmt(st.ingresado)}</td>
-                                    <td className="py-3 px-2">
-                                      <div className="flex items-center justify-end gap-1">
-                                        {stock > 0 ? (
-                                          <button onClick={() => abrirVenta(p)} className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black btn-tactile">
-                                            Vender
-                                          </button>
-                                        ) : (
-                                          <span className="px-2.5 py-1 rounded-lg bg-white/5 text-slate-500 font-bold">Agotado</span>
-                                        )}
-                                        <button onClick={() => setPlantillaModal(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Plantilla Vinted"><Copy className="w-3.5 h-3.5" /></button>
-                                        <button onClick={() => duplicarProducto(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Duplicar"><Plus className="w-3.5 h-3.5" /></button>
-                                        <button onClick={() => setEditProdModal({ ...p, tallasText: stringifyTallas(p.tallas) })} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile"><Edit3 className="w-3.5 h-3.5 text-cyan-300" /></button>
-                                        <button onClick={async () => { if (window.confirm(`¿Borrar "${p.nombre}"?`)) { await deleteDoc(doc(db, 'productos', p.id)); notify('Prenda eliminada', 'info'); } }} className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 btn-tactile"><Trash2 className="w-3.5 h-3.5 text-rose-400" /></button>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-
-                      <div className={`${panel} 2xl:col-span-4 p-4 sm:p-5`}>
-                        <h3 className="text-xs font-black uppercase tracking-wider text-indigo-300 mb-3">
-                          Ventas del Lote ({ventasDelLote.length})
-                        </h3>
-                        <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                          {ventasDelLote.length === 0 ? (
-                            <p className="text-xs text-slate-500 py-8 text-center">Sin ventas registradas todavía.</p>
-                          ) : (
-                            ventasDelLote.map((v, idx) => (
-                              <div key={v.id} className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-black/25 border border-white/5 text-xs animate-cascade" style={{ animationDelay: `${Math.min(idx * 25, 250)}ms` }}>
-                                <div className="min-w-0">
-                                  <div className="font-bold truncate">
-                                    {v.productoNombre} {v.talla && <span className="text-cyan-300">({v.talla})</span>}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500">{v.cuentaNombre || 'Manual'} · {(v.fecha || '').slice(0, 10)}</div>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <span className="font-black text-cyan-400">{fmt(v.precioVenta)}</span>
-                                  <button
-                                    onClick={() => setEditVentaModal({ orig: v, nuevoPrecio: String(v.precioVenta), nuevaFecha: (v.fecha || '').slice(0, 10), nuevaCuentaId: v.cuentaId || '', nuevaTalla: v.talla || '' })}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 font-bold btn-tactile"
-                                  >
-                                    Editar
-                                  </button>
-                                  <button onClick={() => anularVenta(v)} className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 text-rose-300 font-bold btn-tactile">
-                                    X
-                                  </button>
-                                </div>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()
-            )
-          ) : (
-            <VaultPanels
-              activeTab={activeTab}
-              darkMode={darkMode}
-              currentUser={currentUser}
-              lotes={lotes}
-              productos={productos}
-              ventas={ventas}
-              cuentas={cuentas}
-              gastosGenerales={gastosGenerales}
-              logs={logs}
-              metaMensual={metaMensual}
-              onSaveMetaMensual={(val) => setDoc(doc(db, 'config', 'accesos'), { metaMensual: val }, { merge: true })}
-              onOpenLote={(id) => navigateWithTransition('lotes', id)}
-              onEditVenta={(v) => setEditVentaModal({ orig: v, nuevoPrecio: String(v.precioVenta), nuevaFecha: (v.fecha || '').slice(0, 10), nuevaCuentaId: v.cuentaId || '', nuevaTalla: v.talla || '' })}
-              onVoidVenta={anularVenta}
-              onSaveCuenta={async (c, id) => {
-                if (id) await updateDoc(doc(db, 'cuentas', id), c);
-                else await addDoc(collection(db, 'cuentas'), c);
-                notify('Multicuenta guardada');
-              }}
-              onDeleteCuenta={async (id) => {
-                if (window.confirm('¿Eliminar multicuenta?')) {
-                  await deleteDoc(doc(db, 'cuentas', id));
-                  notify('Multicuenta eliminada', 'info');
-                }
-              }}
-              onChangePassword={async (socio, pass) => {
-                await setDoc(doc(db, 'config', 'accesos'), { [socio]: pass }, { merge: true });
-                notify(`Contraseña de ${socio} actualizada`);
-              }}
-              onCleanOrphanSales={async () => {
-                const validIds = new Set(productos.map((p) => p.id));
-                let b = 0;
-                for (const v of ventas) {
-                  if (v.productoId && !validIds.has(v.productoId)) {
-                    await deleteDoc(doc(db, 'ventas', v.id));
-                    b++;
-                  }
-                }
-                notify(`Limpieza completada (${b} huérfanas)`);
-              }}
-              onExportCSV={exportarCSV}
-              onExportJSON={exportarJSON}
-              onImportJSON={importarJSON}
-              notify={notify}
-            />
-          )}
-        </main>
-      </div>
-
-      {/* DOCK INFERIOR MÓVIL CON ACCESO A ENVÍOS Y SAFE-AREA */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0b1020]/95 border-t border-slate-800/90 backdrop-blur-2xl px-2 pt-2 safe-bottom grid grid-cols-5 gap-1 shadow-2xl">
-        {[
-          { id: 'lotes', label: 'Lotes', icon: Package },
-          { id: 'caja', label: 'La Caja', icon: LayoutDashboard },
-          { id: 'envios_trigger', label: 'Envíos', icon: Truck, badge: enviosPendientes.length },
-          { id: 'multicuentas', label: 'Cuentas', icon: Smartphone },
-          { id: 'admin', label: 'Admin', icon: Shield }
-        ].map((t) => {
-          const Icon = t.icon;
-          const isActive = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              onClick={() => {
-                if (t.id === 'envios_trigger') setEnviosOpen(true);
-                else navigateWithTransition(t.id, null);
-              }}
-              className={`relative py-2 rounded-xl text-[10px] font-bold flex flex-col items-center justify-center gap-0.5 btn-tactile ${
-                isActive ? 'bg-indigo-600 text-white shadow' : 'text-slate-400'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{t.label}</span>
-              {t.badge > 0 && (
-                <span className="absolute top-1 right-2.5 w-4 h-4 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center">
-                  {t.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* =====================================================================
-          MODALES RESPONSIVOS (HOJA INFERIOR EN MÓVIL / SPRING EN PC)
-      ====================================================================== */}
-      {spotlightOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-start justify-center sm:p-4 sm:pt-20 animate-backdrop">
-          <div className={`${panel} w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 space-y-4 max-h-[88vh] flex flex-col animate-modal-responsive`}>
-            <div className="flex items-center gap-3 border-b border-white/10 pb-3">
-              <Search className="w-5 h-5 text-cyan-400 shrink-0" />
-              <input autoFocus placeholder="Buscar modelo o talla disponible (ej: 42)..." value={spotQuery} onChange={(e) => setSpotQuery(e.target.value)} className="flex-1 bg-transparent outline-none text-sm font-bold" />
-              <button onClick={() => setSpotlightOpen(false)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="overflow-y-auto space-y-2 pr-1">
-              {productos
-                .filter((p) => {
-                  const q = spotQuery.toLowerCase().trim();
-                  if (!q) return true;
-                  const byName = String(p.nombre || '').toLowerCase().includes(q);
-                  const bySize = Object.entries(p.tallas || {}).some(([t, qty]) => t.toLowerCase().includes(q) && Number(qty) > 0);
-                  return byName || bySize;
-                })
-                .slice(0, 22)
-                .map((p) => {
-                  const disp = Math.max(0, (Number(p.unidadesCompradas) || 0) - (ventasPorProd[p.id]?.uds || 0));
-                  return (
-                    <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-black/30 border border-white/10 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-bold text-sm truncate">{p.nombre}</div>
-                        <div className="text-slate-400">
-                          Stock: {disp} · {fmt(p.precioVentaObjetivo)} {stringifyTallas(p.tallas) ? `· [${stringifyTallas(p.tallas)}]` : ''}
-                        </div>
-                      </div>
-                      <div className="flex gap-2 shrink-0">
-                        {disp > 0 && <button onClick={() => { setSpotlightOpen(false); abrirVenta(p); }} className="px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 font-black btn-tactile">⚡ Vender</button>}
-                        <button onClick={() => { setSpotlightOpen(false); navigateWithTransition('lotes', p.loteId); }} className="px-3 py-2 rounded-lg bg-white/10 font-bold btn-tactile">Abrir</button>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {ventaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
-          <form onSubmit={confirmarVenta} className={`${panel} w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto safe-bottom animate-modal-responsive`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-emerald-400">⚡ Confirmar Venta</h3>
-              <button type="button" onClick={() => setVentaModal(null)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            {!ventaModal.prod ? (
-              <div className="space-y-2">
-                <input autoFocus placeholder="Buscar prenda con stock disponible..." value={quickSearch} onChange={(e) => setQuickSearch(e.target.value)} className="w-full bg-black/40 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-cyan-400" />
-                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
-                  {productos
-                    .filter((p) => (Number(p.unidadesCompradas) || 0) - (ventasPorProd[p.id]?.uds || 0) > 0 && String(p.nombre || '').toLowerCase().includes(quickSearch.toLowerCase()))
-                    .map((p) => (
-                      <button key={p.id} type="button" onClick={() => abrirVenta(p)} className="w-full text-left p-3 rounded-xl bg-black/30 hover:bg-cyan-500/15 border border-white/10 text-xs flex justify-between transition">
-                        <span className="font-bold">{p.nombre}</span>
-                        <span className="text-cyan-300 font-black">{fmt(p.precioVentaObjetivo)}</span>
-                      </button>
-                    ))}
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="p-3 rounded-xl bg-black/30 border border-white/10 flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold truncate">{ventaModal.prod.nombre}</span>
-                  <span className="text-xs font-black text-emerald-400 shrink-0">
-                    Margen: {fmt((Number(vPrecio) || 0) - (Number(ventaModal.prod.precioCompra) || 0))}
-                  </span>
-                </div>
-                {Object.keys(ventaModal.prod.tallas || {}).length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {Object.entries(ventaModal.prod.tallas).map(([t, q]) => (
-                      <button key={t} type="button" disabled={Number(q) <= 0} onClick={() => setVTalla(t)} className={`px-3.5 py-2 rounded-xl text-xs font-black border btn-tactile ${vTalla === t ? 'bg-cyan-500 text-slate-950 border-cyan-300' : 'bg-black/30 border-white/10'}`}>
-                        {t} ({q})
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-[11px] text-slate-400 font-bold">Precio Final (€)</label>
-                    <input type="number" step="0.01" required value={vPrecio} onChange={(e) => setVPrecio(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 font-black" />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-400 font-bold">Fecha</label>
-                    <input type="date" value={vFecha} onChange={(e) => setVFecha(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
-                  </div>
-                </div>
-                <div>
-                  <label className="text-[11px] text-slate-400 font-bold">Cuenta Vinted</label>
-                  <select value={vCuentaId} onChange={(e) => setVCuentaId(e.target.value)} className="mt-1 w-full bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2.5 text-sm">
-                    <option value="">Venta Manual</option>
-                    {cuentas.map((c) => <option key={c.id} value={c.id}>@{c.usuarioVinted} ({c.dispositivo || c.tipo})</option>)}
-                  </select>
-                </div>
-                <button type="submit" disabled={busyAction} className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm btn-tactile">
-                  {busyAction ? 'Registrando...' : 'Confirmar y Sumar al Saldo'}
-                </button>
-              </>
-            )}
-          </form>
-        </div>
-      )}
-
-      {editProdModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
-          <form onSubmit={guardarEdicionProducto} className={`${panel} w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto safe-bottom animate-modal-responsive`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-cyan-300">Editar Producto y Unidades</h3>
-              <button type="button" onClick={() => setEditProdModal(null)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <input value={editProdModal.nombre} onChange={(e) => setEditProdModal({ ...editProdModal, nombre: e.target.value })} className="w-full bg-black/40 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm font-bold" required />
-            <div className="p-4 rounded-xl bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-between gap-2">
-              <div>
-                <span className="text-xs font-black uppercase text-cyan-300 block">Unidades Compradas</span>
-                <span className="text-[11px] text-slate-400">Vendidas: {ventasPorProd[editProdModal.id]?.uds || 0}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setEditProdModal({ ...editProdModal, unidadesCompradas: Math.max(ventasPorProd[editProdModal.id]?.uds || 1, (parseInt(editProdModal.unidadesCompradas, 10) || 1) - 1) })} className="w-10 h-10 rounded-xl bg-white/10 font-black text-lg btn-tactile">-</button>
-                <input type="number" value={editProdModal.unidadesCompradas} onChange={(e) => setEditProdModal({ ...editProdModal, unidadesCompradas: e.target.value })} className="w-16 text-center bg-black/50 border border-white/20 rounded-xl py-2 font-black" />
-                <button type="button" onClick={() => setEditProdModal({ ...editProdModal, unidadesCompradas: (parseInt(editProdModal.unidadesCompradas, 10) || 0) + 1 })} className="w-10 h-10 rounded-xl bg-white/10 font-black text-lg btn-tactile">+</button>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] text-slate-400">Coste Ud (€)</label>
-                <input type="number" step="0.01" value={editProdModal.precioCompra} onChange={(e) => setEditProdModal({ ...editProdModal, precioCompra: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-400">Venta Objetivo (€)</label>
-                <input type="number" step="0.01" value={editProdModal.precioVentaObjetivo} onChange={(e) => setEditProdModal({ ...editProdModal, precioVentaObjetivo: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
-              </div>
-            </div>
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-slate-400">Tallas disponibles (ej: 41:2, 42:1)</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const sum = Object.values(parseTallas(editProdModal.tallasText)).reduce((a, b) => a + b, 0);
-                    const vend = ventasPorProd[editProdModal.id]?.uds || 0;
-                    setEditProdModal({ ...editProdModal, unidadesCompradas: sum + vend });
-                  }}
-                  className="text-cyan-300 font-bold"
-                >
-                  Sincronizar con tallas
-                </button>
-              </div>
-              <input value={editProdModal.tallasText} onChange={(e) => setEditProdModal({ ...editProdModal, tallasText: e.target.value })} className="w-full bg-black/40 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm" />
-            </div>
-            <button type="submit" disabled={busyAction} className="w-full py-3.5 rounded-xl bg-cyan-500 text-slate-950 font-black text-sm btn-tactile">
-              {busyAction ? 'Guardando...' : 'Guardar Cambios'}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {editVentaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
-          <form onSubmit={guardarEdicionVenta} className={`${panel} w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 safe-bottom animate-modal-responsive`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-cyan-300">Editar Venta Realizada</h3>
-              <button type="button" onClick={() => setEditVentaModal(null)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="text-xs font-bold text-slate-300">{editVentaModal.orig.productoNombre}</div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] text-slate-400">Precio (€)</label>
-                <input type="number" step="0.01" value={editVentaModal.nuevoPrecio} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevoPrecio: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 font-black" required />
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-400">Fecha</label>
-                <input type="date" value={editVentaModal.nuevaFecha} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaFecha: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] text-slate-400">Talla</label>
-                <input value={editVentaModal.nuevaTalla} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaTalla: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
-              </div>
-              <div>
-                <label className="text-[11px] text-slate-400">Cuenta Vinted</label>
-                <select value={editVentaModal.nuevaCuentaId} onChange={(e) => setEditVentaModal({ ...editVentaModal, nuevaCuentaId: e.target.value })} className="mt-1 w-full bg-[#0d1326] border border-white/15 rounded-xl px-3 py-2.5 text-sm">
-                  <option value="">Manual</option>
-                  {cuentas.map((c) => <option key={c.id} value={c.id}>@{c.usuarioVinted}</option>)}
-                </select>
-              </div>
-            </div>
-            <button type="submit" disabled={busyAction} className="w-full py-3.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm btn-tactile">
-              Guardar y Recalcular Caja
-            </button>
-          </form>
-        </div>
-      )}
-
-      {enviosOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
-          <div className={`${panel} w-full max-w-2xl rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 max-h-[88vh] flex flex-col safe-bottom animate-modal-responsive`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-base sm:text-lg text-amber-300">📦 Cola de Envíos ({enviosPendientes.length})</h3>
-              <button onClick={() => setEnviosOpen(false)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="overflow-y-auto space-y-2 pr-1">
-              {enviosPendientes.length === 0 ? (
-                <p className="text-xs text-slate-400 py-10 text-center">Todos los paquetes han sido entregados.</p>
-              ) : (
-                enviosPendientes.map((v) => (
-                  <div key={v.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-xl bg-black/30 border border-white/10 text-xs">
-                    <div>
-                      <div className="font-bold text-sm">{v.productoNombre} {v.talla && <span className="text-cyan-300">(Talla {v.talla})</span>}</div>
-                      <div className="text-slate-400 mt-0.5">{v.cuentaNombre || 'Manual'} · 📱 {v.dispositivo || '—'}</div>
-                    </div>
-                    <div className="grid grid-cols-3 sm:flex gap-1.5">
-                      {['pendiente', 'enviado', 'entregado'].map((est) => (
-                        <button
-                          key={est}
-                          onClick={() => {
-                            updateDoc(doc(db, 'ventas', v.id), { estadoEnvio: est });
-                            notify(`Paquete marcado como ${est}`);
-                          }}
-                          className={`px-2.5 py-2 sm:py-1 rounded-lg font-bold capitalize text-center btn-tactile ${(v.estadoEnvio || 'pendiente') === est ? 'bg-emerald-500 text-slate-950' : 'bg-white/10'}`}
-                        >
-                          {est}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {calcOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
-          <div className={`${panel} w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 safe-bottom animate-modal-responsive`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-violet-300">🧮 Simulador de Regateos / ROI</h3>
-              <button onClick={() => setCalcOpen(false)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-[10px] text-slate-400 uppercase font-bold">Coste (€)</label>
-                <input type="number" value={calcCoste} onChange={(e) => setCalcCoste(e.target.value)} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-2.5 py-2.5 font-black text-sm" />
-              </div>
-              <div>
-                <label className="text-[10px] text-violet-300 uppercase font-bold">Extra (€)</label>
-                <input type="number" value={calcDestacar} onChange={(e) => setCalcDestacar(e.target.value)} className="mt-1 w-full bg-black/40 border border-violet-400/30 rounded-xl px-2.5 py-2.5 font-black text-sm" />
-              </div>
-              <div>
-                <label className="text-[10px] text-cyan-300 uppercase font-bold">Oferta (€)</label>
-                <input type="number" value={calcOferta} onChange={(e) => setCalcOferta(e.target.value)} className="mt-1 w-full bg-black/40 border border-cyan-400/30 rounded-xl px-2.5 py-2.5 font-black text-sm" />
-              </div>
-            </div>
-            <div className="p-4 rounded-xl bg-black/30 border border-white/10 text-sm space-y-1.5">
-              <div className="flex justify-between">
-                <span>Beneficio Limpio:</span>
-                <strong className={calcNetoSim >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{fmt(calcNetoSim)}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span>ROI Operación:</span>
-                <strong className="text-cyan-300">{calcRoiSim.toFixed(1)}%</strong>
-              </div>
-              <div className="text-[11px] text-slate-400 pt-2 border-t border-white/10">
-                Objetivo x2 recomendado: <strong className="text-white">{fmt(costeTotalCalc * 2)}</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {plantillaModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 animate-backdrop">
-          <div className={`${panel} w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 safe-bottom animate-modal-responsive`}>
-            <div className="flex justify-between items-center">
-              <h3 className="font-black text-lg text-violet-300">📋 Plantilla Rápida Vinted</h3>
-              <button onClick={() => setPlantillaModal(null)} className="p-1"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="p-3.5 rounded-xl bg-black/30 border border-white/10 text-xs space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-slate-400 font-bold">Título:</span>
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(plantillaModal.tituloVinted || plantillaModal.nombre);
-                    notify('Título copiado al portapapeles');
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-violet-600 text-white font-bold btn-tactile"
-                >
-                  Copiar Título
-                </button>
-              </div>
-              <div className="font-bold text-sm">{plantillaModal.tituloVinted || plantillaModal.nombre}</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-black/30 border border-white/10 text-xs space-y-2">
-              <div className="flex justify-between items-center">
-                <span className="text-slate-400 font-bold">Descripción:</span>
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(plantillaModal.descripcionVinted || '');
-                    notify('Descripción copiada al portapapeles');
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold btn-tactile"
-                >
-                  Copiar Descripción
-                </button>
-              </div>
-              <div className="whitespace-pre-wrap text-slate-300">{plantillaModal.descripcionVinted || 'Sin descripción guardada.'}</div>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function App() {
-  return (
-    <SafeBoundary>
-      <MainApp />
-    </SafeBoundary>
-  );
-}
+    a.download = `vinted_ventas_${todayISO}.
