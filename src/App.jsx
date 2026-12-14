@@ -10,7 +10,7 @@ import {
   Archive, Sparkles, Upload, X, TrendingUp, Calendar,
   ChevronLeft, ChevronRight, Award, Layers, ShieldCheck, Eye, EyeOff,
   KeyRound, Download, RefreshCw, LayoutDashboard, CreditCard, Clock,
-  CheckCircle2, AlertTriangle, Activity, Menu, Heart, ExternalLink, Bot, FileSpreadsheet
+  CheckCircle2, AlertTriangle, Activity, Menu
 } from 'lucide-react';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid
@@ -136,6 +136,14 @@ const MotionStyles = () => (
 
 const fmt = (n) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(Number(n) || 0);
+
+const ExtLinkIcon = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    <polyline points="15 3 21 3 21 9" />
+    <line x1="10" y1="14" x2="21" y2="3" />
+  </svg>
+);
 
 const cleanSizeLabel = (rawKey) => String(rawKey || '').split(':')[0].trim();
 
@@ -931,7 +939,7 @@ const VaultPanels = React.memo(function VaultPanels({
               className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-400/30 text-xs font-black flex items-center gap-1.5 btn-tactile"
               title="Descargar liquidación 50/50 e informe fiscal de este periodo"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" /> Informe 50/50 (.CSV)
+              <Download className="w-3.5 h-3.5" /> Informe 50/50 (.CSV)
             </button>
           </div>
         </div>
@@ -1020,7 +1028,7 @@ const VaultPanels = React.memo(function VaultPanels({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-indigo-300 flex items-center gap-2">
-                <Heart className="w-4 h-4 text-rose-400" /> Ciclo de Vida, Favoritos y Rotación Vinted (Sync Extensión v2.0)
+                <Sparkles className="w-4 h-4 text-rose-400" /> Ciclo de Vida, Favoritos y Rotación Vinted (Sync Extensión v2.0)
               </h3>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 Cruza likes reales de Vinted y días publicado para detectar qué pares ofertar hoy y cuáles republicar
@@ -1480,7 +1488,7 @@ const VaultPanels = React.memo(function VaultPanels({
                         className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-cyan-300 btn-tactile"
                         title="Abrir perfil en Vinted.es"
                       >
-                        <ExternalLink className="w-4 h-4" />
+                        <ExtLinkIcon className="w-4 h-4" />
                       </a>
                     )}
                     <button onClick={() => { setEditingCuenta(c); setCForm({ ...c }); setShowCuentaForm(true); }} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile">
@@ -1655,7 +1663,7 @@ const VaultPanels = React.memo(function VaultPanels({
                           </div>
                           {it.u && (
                             <a href={it.u} target="_blank" rel="noreferrer" className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-cyan-300 shrink-0">
-                              <ExternalLink className="w-3.5 h-3.5" />
+                              <ExtLinkIcon className="w-3.5 h-3.5" />
                             </a>
                           )}
                         </div>
@@ -1707,7 +1715,7 @@ const VaultPanels = React.memo(function VaultPanels({
           <h3 className="font-black text-base flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-400" /> Exportación Fiscal 50/50 y Backups</h3>
           <div className="grid grid-cols-2 gap-2.5">
             <button onClick={() => onExportFiscal5050CSV(ventas, 'Historico_Completo')} className="col-span-2 justify-center px-3 py-2.5 rounded-xl bg-indigo-500/20 text-indigo-200 border border-indigo-400/35 font-black text-xs flex items-center gap-1.5 btn-tactile">
-              <FileSpreadsheet className="w-4 h-4" /> Descargar Informe Fiscal & Reparto 50/50 (.CSV)
+              <Download className="w-4 h-4" /> Descargar Informe Fiscal & Reparto 50/50 (.CSV)
             </button>
             <button onClick={onExportCSV} className="justify-center px-3 py-2.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Ventas Simple</button>
             <button onClick={onExportJSON} className="justify-center px-3 py-2.5 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 font-bold text-xs flex items-center gap-1.5 btn-tactile"><Download className="w-4 h-4" /> Backup .JSON</button>
@@ -3217,7 +3225,7 @@ function MainApp() {
                                     <div className="flex-1 py-2.5 rounded-xl bg-white/5 text-slate-500 font-bold text-xs text-center">Agotado</div>
                                   )}
                                   {p.vintedUrl && (
-                                    <a href={p.vintedUrl} target="_blank" rel="noreferrer" className="p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300"><ExternalLink className="w-4 h-4" /></a>
+                                    <a href={p.vintedUrl} target="_blank" rel="noreferrer" className="p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-300"><ExtLinkIcon className="w-4 h-4" /></a>
                                   )}
                                   <button onClick={() => setPlantillaModal(p)} className="p-2.5 rounded-xl bg-white/5 border border-white/10 btn-tactile"><Copy className="w-4 h-4" /></button>
                                   <button onClick={() => duplicarProducto(p)} className="p-2.5 rounded-xl bg-white/5 border border-white/10 btn-tactile"><Plus className="w-4 h-4" /></button>
@@ -3306,7 +3314,7 @@ function MainApp() {
                                           <span className="px-2.5 py-1 rounded-lg bg-white/5 text-slate-500 font-bold">Agotado</span>
                                         )}
                                         {p.vintedUrl && (
-                                          <a href={p.vintedUrl} target="_blank" rel="noreferrer" className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25" title="Abrir anuncio en Vinted"><ExternalLink className="w-3.5 h-3.5" /></a>
+                                          <a href={p.vintedUrl} target="_blank" rel="noreferrer" className="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25" title="Abrir anuncio en Vinted"><ExtLinkIcon className="w-3.5 h-3.5" /></a>
                                         )}
                                         <button onClick={() => setPlantillaModal(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Plantilla Vinted"><Copy className="w-3.5 h-3.5" /></button>
                                         <button onClick={() => duplicarProducto(p)} className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 btn-tactile" title="Duplicar"><Plus className="w-3.5 h-3.5" /></button>
@@ -3567,7 +3575,7 @@ function MainApp() {
                 <input type="number" step="0.01" value={editProdModal.precioVentaObjetivo} onChange={(e) => setEditProdModal({ ...editProdModal, precioVentaObjetivo: e.target.value })} className="mt-1 w-full bg-black/40 border border-white/15 rounded-xl px-3 py-2.5 text-sm" />
               </div>
               <div>
-                <label className="text-[11px] text-violet-300 font-bold flex items-center gap-1"><Bot className="w-3 h-3" /> Suelo Mín IA (€)</label>
+                <label className="text-[11px] text-violet-300 font-bold flex items-center gap-1"><Sparkles className="w-3 h-3" /> Suelo Mín IA (€)</label>
                 <input type="number" step="0.01" placeholder="Auto" value={editProdModal.precioMinimoIA || ''} onChange={(e) => setEditProdModal({ ...editProdModal, precioMinimoIA: e.target.value })} className="mt-1 w-full bg-black/40 border border-violet-400/35 rounded-xl px-3 py-2.5 text-sm text-violet-200 font-bold" />
               </div>
             </div>
